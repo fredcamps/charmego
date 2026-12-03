@@ -11,6 +11,21 @@
 //   - Locks are always acquired in the order Graph -> node registry ->
 //     GraphNode -> Relation, and GraphNode locks are taken in address order,
 //     so concurrent operations cannot deadlock.
+//
+// Transactions (see [Tx]) give graph mutations ACID guarantees:
+//   - Atomicity: a transaction's operations are all kept on commit or all
+//     undone on rollback, including relation mirrors and registry keys.
+//   - Consistency: every operation validates its input before mutating, so a
+//     failed operation leaves the graph untouched.
+//   - Isolation: a transaction holds the graph's write lock until it ends, so
+//     transactions are serializable and readers never see uncommitted state.
+//   - Durability: with [WithJournal], a commit returns only after its
+//     operations are durably appended to the journal; [Replay] rebuilds a
+//     graph from it. Without a journal, commits are durable in memory only.
+//
+// [Graph.Add], [Graph.Update] and [Graph.Remove] each run as a single-operation
+// transaction. The low-level [NewNode] and [GraphNode.Update], and direct
+// writes to exported fields, bypass transactions and their guarantees.
 package graph
 
 import (
@@ -176,18 +191,33 @@ type GraphNode[T any] struct {
 
 // Graph is a thread-safe collection of [GraphNode] vertices.
 //
-// Concurrency: all methods are safe for concurrent use.
+// Concurrency: all methods are safe for concurrent use. Mutations are
+// serialized through transactions (see [Tx]).
 type Graph[T any] struct {
-	mu    sync.RWMutex
-	Nodes []*GraphNode[T]
+	mu      sync.RWMutex
+	journal Journal[T]
+	Nodes   []*GraphNode[T]
 }
 
-// New returns an empty graph.
+// Option configures a [Graph] created by [New].
+type Option[T any] func(*Graph[T])
+
+// WithJournal makes commits durable: every committed transaction is appended
+// to journal before the commit returns.
+func WithJournal[T any](journal Journal[T]) Option[T] {
+	return func(g *Graph[T]) { g.journal = journal }
+}
+
+// New returns an empty graph configured by opts.
 //
 // Postconditions:
 //   - The result is non-nil and has no nodes.
-func New[T any]() *Graph[T] {
-	return &Graph[T]{}
+func New[T any](opts ...Option[T]) *Graph[T] {
+	g := &Graph[T]{}
+	for _, opt := range opts {
+		opt(g)
+	}
+	return g
 }
 
 // --- Node set helpers ---
@@ -671,7 +701,7 @@ func parseWeight(value any) (int16, error) {
 
 // --- Graph operations ---
 
-// Add creates a node and appends it to g.
+// Add creates a node and appends it to g as a single-operation transaction.
 //
 // Preconditions:
 //   - g is non-nil.
@@ -682,39 +712,35 @@ func parseWeight(value any) (int16, error) {
 // Postconditions:
 //   - The node is appended to g.Nodes with the given relations; relations
 //     between two undirected nodes are mirrored onto the target.
+//   - With a journal, the operation is durable when Add returns.
 //
 // Errors:
 //   - [*IntegrityError] if g is nil, key is taken, or a relation map is
-//     invalid; g is left unchanged.
+//     invalid.
+//   - A wrapped journal error if the commit could not be made durable.
 //
-// Concurrency: safe for concurrent use.
+// In every error case g is left unchanged.
+//
+// Concurrency: safe for concurrent use. Must not be called from inside a
+// transaction on g; use [Tx.Add] there.
 func (g *Graph[T]) Add(key string, metadata T, directed bool, relations ...map[string]any) (*GraphNode[T], error) {
 	if g == nil {
 		return nil, &IntegrityError{Message: "cannot add a node to a nil graph"}
 	}
 
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	if existing, _ := g.findNodeByKey(key); existing != nil {
-		return nil, duplicateKeyError(key)
-	}
-
-	edges, err := g.parseRelationMaps(relations)
+	var node *GraphNode[T]
+	err := g.Transaction(func(tx *Tx[T]) (err error) {
+		node, err = tx.Add(key, metadata, directed, relations...)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	node, err := newNode(key, metadata, directed, edges)
-	if err != nil {
-		return nil, err
-	}
-	g.Nodes = append(g.Nodes, node)
 	return node, nil
 }
 
 // Update replaces the metadata, direction and outgoing relations of the node
-// of g with key.
+// of g with key, as a single-operation transaction.
 //
 // Preconditions:
 //   - g is non-nil and holds a node with key.
@@ -724,41 +750,91 @@ func (g *Graph[T]) Add(key string, metadata T, directed bool, relations ...map[s
 //   - Every existing relation of the node (and its undirected mirror) is
 //     removed, then the given relations are added under the new direction.
 //     Calling Update with no relations therefore clears the node's relations.
+//   - With a journal, the operation is durable when Update returns.
 //
 // Errors:
 //   - [*IntegrityError] if g is nil or a relation map is invalid.
 //   - [*NotFoundError] if no node has key.
+//   - A wrapped journal error if the commit could not be made durable.
 //
-// In both cases the node is left unchanged.
+// In every error case the graph is left unchanged.
 //
-// Concurrency: safe for concurrent use.
+// Concurrency: safe for concurrent use. Must not be called from inside a
+// transaction on g; use [Tx.Update] there.
 func (g *Graph[T]) Update(key string, metadata T, directed bool, relations ...map[string]any) (*GraphNode[T], error) {
 	if g == nil {
 		return nil, &IntegrityError{Message: "cannot update a node in a nil graph"}
 	}
 
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	node, _ := g.findNodeByKey(key)
-	if node == nil {
-		return nil, nodeNotFoundError(key)
-	}
-
-	edges, err := g.parseRelationMaps(relations)
+	var node *GraphNode[T]
+	err := g.Transaction(func(tx *Tx[T]) (err error) {
+		node, err = tx.Update(key, metadata, directed, relations...)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return node.update(key, metadata, directed, edges, true)
+	return node, nil
 }
 
-// bfsFind traverses g breadth-first in O(V + E) and returns the nodes whose key
-// and metadata satisfy predicate.
+// Remove deletes the node with key from g and destroys it, as a
+// single-operation transaction.
 //
 // Postconditions:
-//   - Each node of g is visited once; relations to nodes outside g are not
-//     followed.
-//   - Matches are returned in visit order, which starts with g.Nodes order.
+//   - The node is removed from g.Nodes.
+//   - The node has no relations, and no registered node keeps a relation to
+//     it (see destroy).
+//   - The key is released and may be reused.
+//   - With a journal, the operation is durable when Remove returns.
+//
+// Errors:
+//   - [*NotFoundError] if g is nil or holds no node with key.
+//   - A wrapped journal error if the commit could not be made durable; the
+//     node is then restored.
+//
+// Concurrency: safe for concurrent use. Must not be called from inside a
+// transaction on g; use [Tx.Remove] there.
+func (g *Graph[T]) Remove(key string) error {
+	if g == nil {
+		return nodeNotFoundError(key)
+	}
+	return g.Transaction(func(tx *Tx[T]) error {
+		return tx.Remove(key)
+	})
+}
+
+// FindByKey returns the committed node of g with key.
+//
+// Errors:
+//   - [*NotFoundError] if g is nil or holds no node with key.
+//
+// Concurrency: safe for concurrent use; blocks while a transaction is open.
+// Must not be called from inside a transaction on g; use [Tx.FindByKey] there.
+func (g *Graph[T]) FindByKey(key string) (*GraphNode[T], error) {
+	return firstMatch(g.bfsFind(matchKey[T](key)), key)
+}
+
+// FindByMetaData returns every committed node of g whose metadata, formatted
+// with [fmt.Sprint], contains query, ignoring case.
+//
+// Postconditions:
+//   - Matches follow g.Nodes order; an empty query matches every node.
+//
+// Errors:
+//   - [*NotFoundError] if g is nil or no node matches.
+//
+// Concurrency: safe for concurrent use; blocks while a transaction is open.
+// Must not be called from inside a transaction on g; use [Tx.FindByMetaData]
+// there.
+func (g *Graph[T]) FindByMetaData(query string) ([]*GraphNode[T], error) {
+	return allMatches(g.bfsFind(matchMetadata[T](query)), query)
+}
+
+// --- Search helpers ---
+
+// bfsFind runs bfsFindLocked under g's read lock.
+//
+// Postconditions:
 //   - A nil graph or predicate yields nil.
 func (g *Graph[T]) bfsFind(predicate func(key string, metadata T) bool) []*GraphNode[T] {
 	if g == nil || predicate == nil {
@@ -767,7 +843,20 @@ func (g *Graph[T]) bfsFind(predicate func(key string, metadata T) bool) []*Graph
 
 	g.mu.RLock()
 	defer g.mu.RUnlock()
+	return g.bfsFindLocked(predicate)
+}
 
+// bfsFindLocked traverses g breadth-first in O(V + E) and returns the nodes
+// whose key and metadata satisfy predicate.
+//
+// Preconditions:
+//   - The caller holds g.mu (read or write) and predicate is non-nil.
+//
+// Postconditions:
+//   - Each node of g is visited once; relations to nodes outside g are not
+//     followed.
+//   - Matches are returned in visit order, which starts with g.Nodes order.
+func (g *Graph[T]) bfsFindLocked(predicate func(key string, metadata T) bool) []*GraphNode[T] {
 	members := g.members()
 	visited := make(map[*GraphNode[T]]bool, len(members))
 	queue := make([]*GraphNode[T], 0, len(members))
@@ -795,69 +884,38 @@ func (g *Graph[T]) bfsFind(predicate func(key string, metadata T) bool) []*Graph
 	return matches
 }
 
-// FindByKey returns the node of g with key.
+// matchKey returns a predicate selecting the node with key.
+func matchKey[T any](key string) func(string, T) bool {
+	return func(nodeKey string, _ T) bool { return nodeKey == key }
+}
+
+// matchMetadata returns a predicate selecting nodes whose formatted metadata
+// contains query, ignoring case.
+func matchMetadata[T any](query string) func(string, T) bool {
+	needle := strings.ToLower(query)
+	return func(_ string, metadata T) bool {
+		return strings.Contains(strings.ToLower(fmt.Sprint(metadata)), needle)
+	}
+}
+
+// firstMatch returns the first of matches.
 //
 // Errors:
-//   - [*NotFoundError] if g is nil or holds no node with key.
-//
-// Concurrency: safe for concurrent use.
-func (g *Graph[T]) FindByKey(key string) (*GraphNode[T], error) {
-	matches := g.bfsFind(func(nodeKey string, _ T) bool {
-		return nodeKey == key
-	})
+//   - [*NotFoundError] naming key if matches is empty.
+func firstMatch[T any](matches []*GraphNode[T], key string) (*GraphNode[T], error) {
 	if len(matches) == 0 {
 		return nil, nodeNotFoundError(key)
 	}
 	return matches[0], nil
 }
 
-// FindByMetaData returns every node of g whose metadata, formatted with
-// [fmt.Sprint], contains query, ignoring case.
-//
-// Postconditions:
-//   - Matches follow g.Nodes order; an empty query matches every node.
+// allMatches returns matches unchanged.
 //
 // Errors:
-//   - [*NotFoundError] if g is nil or no node matches.
-//
-// Concurrency: safe for concurrent use.
-func (g *Graph[T]) FindByMetaData(query string) ([]*GraphNode[T], error) {
-	needle := strings.ToLower(query)
-	matches := g.bfsFind(func(_ string, metadata T) bool {
-		return strings.Contains(strings.ToLower(fmt.Sprint(metadata)), needle)
-	})
+//   - [*NotFoundError] naming query if matches is empty.
+func allMatches[T any](matches []*GraphNode[T], query string) ([]*GraphNode[T], error) {
 	if len(matches) == 0 {
 		return nil, &NotFoundError{Message: "graph nodes not found for metadata query: " + query}
 	}
 	return matches, nil
-}
-
-// Remove deletes the node with key from g and destroys it.
-//
-// Postconditions:
-//   - The node is removed from g.Nodes.
-//   - The node has no relations, and no registered node keeps a relation to
-//     it (see destroy).
-//   - The key is released and may be reused.
-//
-// Errors:
-//   - [*NotFoundError] if g is nil or holds no node with key.
-//
-// Concurrency: safe for concurrent use.
-func (g *Graph[T]) Remove(key string) error {
-	if g == nil {
-		return nodeNotFoundError(key)
-	}
-
-	g.mu.Lock()
-	defer g.mu.Unlock()
-
-	node, index := g.findNodeByKey(key)
-	if node == nil {
-		return nodeNotFoundError(key)
-	}
-
-	node.destroy()
-	g.Nodes = slices.Delete(g.Nodes, index, index+1)
-	return nil
 }
