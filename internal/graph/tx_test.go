@@ -3,6 +3,7 @@ package graph
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"sync"
 	"testing"
@@ -14,7 +15,7 @@ type nodeShape struct {
 	Key      string
 	Directed bool
 	Metadata any
-	Edges    map[string]int16
+	Edges    map[string]float64
 }
 
 // shapeOf returns the committed shape of every node of g, in g.Nodes order.
@@ -29,7 +30,7 @@ func shapeOf[T any](g *Graph[T]) []nodeShape {
 			continue
 		}
 		snap := n.capture()
-		edges := make(map[string]int16, len(snap.relations))
+		edges := make(map[string]float64, len(snap.relations))
 		for _, r := range snap.relations {
 			if r.target != nil {
 				edges[r.target.key()] = r.weight
@@ -266,7 +267,7 @@ func TestTx_failedOperationKeepsTransactionUsable(t *testing.T) {
 	assertIntegrityError(t, err)
 	_, err = tx.Update(uk(t, "missing"), city{}, false)
 	assertNotFoundError(t, err)
-	_, err = tx.Update(f.u1.Key, city{}, false, rel(f.u1, 1.5))
+	_, err = tx.Update(f.u1.Key, city{}, false, rel(f.u1, math.NaN()))
 	assertIntegrityError(t, err)
 	assertNotFoundError(t, tx.Remove(uk(t, "missing")))
 

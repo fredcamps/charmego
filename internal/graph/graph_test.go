@@ -31,7 +31,7 @@ func uk(t *testing.T, name string) string {
 }
 
 // edgeWeight reports the weight of the relation from -> to, if any.
-func edgeWeight[T any](from, to *GraphNode[T]) (int16, bool) {
+func edgeWeight[T any](from, to *GraphNode[T]) (float64, bool) {
 	from.mu.RLock()
 	defer from.mu.RUnlock()
 	for _, rel := range from.Relations {
@@ -42,21 +42,21 @@ func edgeWeight[T any](from, to *GraphNode[T]) (int16, bool) {
 	return 0, false
 }
 
-func assertEdge[T any](t *testing.T, from, to *GraphNode[T], want int16) {
+func assertEdge[T any](t *testing.T, from, to *GraphNode[T], want float64) {
 	t.Helper()
 	got, ok := edgeWeight(from, to)
 	if !ok {
 		t.Fatalf("expected edge %s -> %s, found none", from.Key, to.Key)
 	}
 	if got != want {
-		t.Fatalf("edge %s -> %s weight = %d, want %d", from.Key, to.Key, got, want)
+		t.Fatalf("edge %s -> %s weight = %v, want %v", from.Key, to.Key, got, want)
 	}
 }
 
 func assertNoEdge[T any](t *testing.T, from, to *GraphNode[T]) {
 	t.Helper()
 	if w, ok := edgeWeight(from, to); ok {
-		t.Fatalf("unexpected edge %s -> %s (weight %d)", from.Key, to.Key, w)
+		t.Fatalf("unexpected edge %s -> %s (weight %v)", from.Key, to.Key, w)
 	}
 }
 
@@ -167,23 +167,20 @@ func TestIntegrityError_Is(t *testing.T) {
 func TestRelation_snapshotAndToMap(t *testing.T) {
 	var nilRel *Relation[int]
 	if n, w := nilRel.snapshot(); n != nil || w != 0 {
-		t.Fatalf("nil snapshot = (%v, %d), want (nil, 0)", n, w)
+		t.Fatalf("nil snapshot = (%v, %v), want (nil, 0)", n, w)
 	}
 	if m := nilRel.toMap(); m != nil {
 		t.Fatalf("nil toMap = %v, want nil", m)
 	}
 
 	target := &GraphNode[int]{Key: "t"}
-	r := &Relation[int]{Node: target, Weight: -12}
-	if n, w := r.snapshot(); n != target || w != -12 {
-		t.Fatalf("snapshot = (%v, %d), want (target, -12)", n, w)
+	r := &Relation[int]{Node: target, Weight: -12.5}
+	if n, w := r.snapshot(); n != target || w != -12.5 {
+		t.Fatalf("snapshot = (%v, %v), want (target, -12.5)", n, w)
 	}
 	m := r.toMap()
-	if m["Node"] != target || m["Weight"] != -12 {
-		t.Fatalf("toMap = %v", m)
-	}
-	if _, isInt := m["Weight"].(int); !isInt {
-		t.Fatalf("toMap Weight type = %T, want int", m["Weight"])
+	if w, isFloat := m["Weight"].(float64); m["Node"] != target || !isFloat || w != -12.5 {
+		t.Fatalf("toMap = %v (Weight %T)", m, m["Weight"])
 	}
 }
 
@@ -249,13 +246,13 @@ func TestNewNode(t *testing.T) {
 		name           string
 		nodeDirected   bool
 		targetDirected bool
-		weight         int16
+		weight         float64
 		wantReverse    bool
 	}{
-		{"undirected to undirected", false, false, 7, true},
-		{"directed to undirected", true, false, -3, false},
+		{"undirected to undirected", false, false, 7.5, true},
+		{"directed to undirected", true, false, -3.25, false},
 		{"undirected to directed", false, true, DEFAULT_WEIGHT, false},
-		{"directed to directed", true, true, math.MaxInt16, false},
+		{"directed to directed", true, true, math.MaxFloat64, false},
 	}
 	for _, tc := range directionCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,7 +278,7 @@ func TestNewNode(t *testing.T) {
 		b, _ := NewNode(uk(t, "b"), city{}, true)
 		c, _ := NewNode(uk(t, "c"), city{}, false)
 		n, err := NewNode(uk(t, "n"), city{}, false,
-			&Relation[city]{Node: a, Weight: math.MinInt16},
+			&Relation[city]{Node: a, Weight: -1e12},
 			&Relation[city]{Node: b, Weight: 1},
 			&Relation[city]{Node: c, Weight: 100},
 		)
@@ -289,10 +286,10 @@ func TestNewNode(t *testing.T) {
 			t.Fatalf("NewNode: %v", err)
 		}
 		assertRelationCount(t, n, 3)
-		assertEdge(t, n, a, math.MinInt16)
+		assertEdge(t, n, a, -1e12)
 		assertEdge(t, n, b, 1)
 		assertEdge(t, n, c, 100)
-		assertEdge(t, a, n, math.MinInt16)
+		assertEdge(t, a, n, -1e12)
 		assertNoEdge(t, b, n)
 		assertEdge(t, c, n, 100)
 	})
@@ -497,15 +494,19 @@ func TestGraph_Add(t *testing.T) {
 		nodeDirected   bool
 		targetDirected bool
 		weight         any
-		want           int16
+		want           float64
 		wantReverse    bool
 	}{
 		{"undirected to undirected", false, false, 7, 7, true},
-		{"directed to undirected", true, false, -3, -3, false},
+		{"directed to undirected", true, false, -3.5, -3.5, false},
 		{"undirected to directed", false, true, DEFAULT_WEIGHT, DEFAULT_WEIGHT, false},
 		{"directed to directed", true, true, int16(250), 250, false},
-		{"max int weight", false, false, math.MaxInt16, math.MaxInt16, true},
-		{"min int weight", true, false, math.MinInt16, math.MinInt16, false},
+		{"float32 weight", false, false, float32(0.25), 0.25, true},
+		{"uint8 weight", true, false, uint8(3), 3, false},
+		{"largest exact int64", false, false, int64(1 << 53), 1 << 53, true},
+		{"smallest exact int", true, false, -(1 << 53), -(1 << 53), false},
+		{"max float weight", false, false, math.MaxFloat64, math.MaxFloat64, true},
+		{"tiny probability", true, true, 1e-300, 1e-300, false},
 	}
 	for _, tc := range directionCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -571,11 +572,14 @@ func TestGraph_Add(t *testing.T) {
 		}},
 		{"foreign node", func(_, f *GraphNode[city]) map[string]any { return rel(f, 1) }},
 		{"missing weight", func(m, _ *GraphNode[city]) map[string]any { return map[string]any{"Node": m} }},
-		{"float weight", func(m, _ *GraphNode[city]) map[string]any { return rel(m, 1.5) }},
 		{"string weight", func(m, _ *GraphNode[city]) map[string]any { return rel(m, "1") }},
-		{"int32 weight", func(m, _ *GraphNode[city]) map[string]any { return rel(m, int32(1)) }},
-		{"weight above int16", func(m, _ *GraphNode[city]) map[string]any { return rel(m, math.MaxInt16+1) }},
-		{"weight below int16", func(m, _ *GraphNode[city]) map[string]any { return rel(m, math.MinInt16-1) }},
+		{"bool weight", func(m, _ *GraphNode[city]) map[string]any { return rel(m, true) }},
+		{"NaN weight", func(m, _ *GraphNode[city]) map[string]any { return rel(m, math.NaN()) }},
+		{"+Inf weight", func(m, _ *GraphNode[city]) map[string]any { return rel(m, math.Inf(1)) }},
+		{"-Inf float32 weight", func(m, _ *GraphNode[city]) map[string]any { return rel(m, float32(math.Inf(-1))) }},
+		{"int64 beyond 2^53", func(m, _ *GraphNode[city]) map[string]any { return rel(m, int64(1<<53+1)) }},
+		{"int below -2^53", func(m, _ *GraphNode[city]) map[string]any { return rel(m, -(1<<53 + 1)) }},
+		{"uint64 beyond 2^53", func(m, _ *GraphNode[city]) map[string]any { return rel(m, uint64(1<<53+1)) }},
 	}
 	for _, tc := range invalidCases {
 		t.Run("invalid relation: "+tc.name, func(t *testing.T) {

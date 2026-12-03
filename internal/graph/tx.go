@@ -421,7 +421,7 @@ type nodeSnapshot[T any] struct {
 type relationSnapshot[T any] struct {
 	rel    *Relation[T]
 	target *GraphNode[T]
-	weight int16
+	weight float64
 }
 
 // keySnapshot is the registry entry of a key: its owner, if registered.

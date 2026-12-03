@@ -35,7 +35,7 @@ func TestFileJournal_roundTrip(t *testing.T) {
 
 	f := newMixedFixture(t, WithJournal[city](journal))
 	err = f.g.Transaction(func(tx *Tx[city]) error {
-		n, err := tx.Add(uk(t, "n"), city{"Évora", 53}, true, rel(f.u1, -9), rel(f.d, 300))
+		n, err := tx.Add(uk(t, "n"), city{"Évora", 53}, true, rel(f.u1, -9.75), rel(f.d, 0.1))
 		if err != nil {
 			return err
 		}

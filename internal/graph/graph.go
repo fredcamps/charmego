@@ -7,7 +7,8 @@
 //   - A relation between two undirected nodes is symmetric: creating, updating
 //     or removing it affects both endpoints. When either endpoint is directed,
 //     the relation exists only on the source node.
-//   - Relation weights are int16 values; [DEFAULT_WEIGHT] is the zero weight.
+//   - Relation weights are finite float64 values (costs, distances,
+//     similarities or probabilities); [DEFAULT_WEIGHT] is the zero weight.
 //   - Locks are always acquired in the order Graph -> node registry ->
 //     GraphNode -> Relation, and GraphNode locks are taken in address order,
 //     so concurrent operations cannot deadlock.
@@ -115,14 +116,14 @@ func nodeNotFoundError(key string) error {
 type Relation[T any] struct {
 	mu     sync.RWMutex
 	Node   *GraphNode[T]
-	Weight int16
+	Weight float64
 }
 
 // snapshot returns the target and weight of r read under its lock.
 //
 // Postconditions:
 //   - A nil receiver yields (nil, 0).
-func (r *Relation[T]) snapshot() (*GraphNode[T], int16) {
+func (r *Relation[T]) snapshot() (*GraphNode[T], float64) {
 	if r == nil {
 		return nil, 0
 	}
@@ -132,7 +133,7 @@ func (r *Relation[T]) snapshot() (*GraphNode[T], int16) {
 }
 
 // setWeight replaces the weight of r under its lock.
-func (r *Relation[T]) setWeight(weight int16) {
+func (r *Relation[T]) setWeight(weight float64) {
 	r.mu.Lock()
 	r.Weight = weight
 	r.mu.Unlock()
@@ -142,20 +143,20 @@ func (r *Relation[T]) setWeight(weight int16) {
 //
 // Postconditions:
 //   - A nil receiver yields nil.
-//   - Otherwise the map holds "Node" (*GraphNode[T]) and "Weight" (int).
+//   - Otherwise the map holds "Node" (*GraphNode[T]) and "Weight" (float64).
 func (r *Relation[T]) toMap() map[string]any {
 	if r == nil {
 		return nil
 	}
 	node, weight := r.snapshot()
-	return map[string]any{"Node": node, "Weight": int(weight)}
+	return map[string]any{"Node": node, "Weight": weight}
 }
 
 // edge is an immutable copy of a relation's target and weight. Edges are taken
 // before any node lock is held, so no Relation lock is held while nodes mutate.
 type edge[T any] struct {
 	target *GraphNode[T]
-	weight int16
+	weight float64
 }
 
 // collectEdges snapshots relations into edges.
@@ -316,7 +317,7 @@ func removeRelationsTo[T any](relations *[]*Relation[T], keys map[string]bool) b
 // Postconditions:
 //   - Exactly one relation in *relations targets dst's key, with the given
 //     weight; it is returned.
-func upsertRelation[T any](relations *[]*Relation[T], dst *GraphNode[T], weight int16) *Relation[T] {
+func upsertRelation[T any](relations *[]*Relation[T], dst *GraphNode[T], weight float64) *Relation[T] {
 	for _, existing := range *relations {
 		if target, _ := existing.snapshot(); target != nil && target.Key == dst.Key {
 			existing.setWeight(weight)
@@ -556,7 +557,7 @@ func (n *GraphNode[T]) addEdges(edges []edge[T]) {
 //   - A nil receiver or target yields nil and changes nothing.
 //
 // Concurrency: write-locks n and target; the caller must hold neither.
-func (n *GraphNode[T]) addRelation(target *GraphNode[T], weight int16) *Relation[T] {
+func (n *GraphNode[T]) addRelation(target *GraphNode[T], weight float64) *Relation[T] {
 	if n == nil || target == nil {
 		return nil
 	}
@@ -641,7 +642,7 @@ func (g *Graph[T]) findNodeByKey(key string) (*GraphNode[T], int) {
 }
 
 // parseRelationMaps validates relation maps of the form
-// {"Node": *GraphNode[T], "Weight": int | int16} and converts them to edges.
+// {"Node": *GraphNode[T], "Weight": number} and converts them to edges.
 //
 // Errors:
 //   - [*IntegrityError] if any map is nil, its Node is not a non-nil node of g,
@@ -680,23 +681,37 @@ func parseRelationMap[T any](relMap map[string]any, members map[*GraphNode[T]]bo
 	return edge[T]{target: target, weight: weight}, nil
 }
 
-// parseWeight converts a relation weight to int16.
+// maxExactInt is 2^53, the largest integer magnitude a float64 holds exactly.
+const maxExactInt = 1 << 53
+
+// parseWeight converts a relation weight of any Go numeric type to float64.
 //
 // Errors:
-//   - [*IntegrityError] if value is neither int nor int16, or is an int
-//     outside the int16 range.
-func parseWeight(value any) (int16, error) {
-	switch v := value.(type) {
-	case int16:
-		return v, nil
-	case int:
-		if v < math.MinInt16 || v > math.MaxInt16 {
-			return 0, &IntegrityError{Message: "relation Weight is outside the int16 range"}
+//   - [*IntegrityError] if value is not a number, is NaN or infinite, or is
+//     an integer whose magnitude exceeds 2^53 and so would lose precision.
+func parseWeight(value any) (float64, error) {
+	var weight float64
+	rv := reflect.ValueOf(value)
+	switch rv.Kind() {
+	case reflect.Float32, reflect.Float64:
+		weight = rv.Float()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		if v := rv.Int(); v < -maxExactInt || v > maxExactInt {
+			return 0, &IntegrityError{Message: "relation Weight is too large to be represented exactly"}
 		}
-		return int16(v), nil
+		weight = float64(rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		if rv.Uint() > maxExactInt {
+			return 0, &IntegrityError{Message: "relation Weight is too large to be represented exactly"}
+		}
+		weight = float64(rv.Uint())
 	default:
-		return 0, &IntegrityError{Message: "relation Weight must be int or int16"}
+		return 0, &IntegrityError{Message: "relation Weight must be a number"}
 	}
+	if math.IsNaN(weight) || math.IsInf(weight, 0) {
+		return 0, &IntegrityError{Message: "relation Weight must be finite"}
+	}
+	return weight, nil
 }
 
 // --- Graph operations ---
@@ -706,8 +721,8 @@ func parseWeight(value any) (int16, error) {
 // Preconditions:
 //   - g is non-nil.
 //   - key is not used by g nor registered for metadata type T.
-//   - Every relation map is {"Node": node of g, "Weight": int | int16} with a
-//     weight in the int16 range.
+//   - Every relation map is {"Node": node of g, "Weight": number} with a
+//     finite weight (see parseWeight).
 //
 // Postconditions:
 //   - The node is appended to g.Nodes with the given relations; relations

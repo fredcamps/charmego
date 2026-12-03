@@ -25,8 +25,8 @@ const (
 
 // EdgeSpec is a journaled relation: its target's key and its weight.
 type EdgeSpec struct {
-	Key    string `json:"key"`
-	Weight int16  `json:"weight"`
+	Key    string  `json:"key"`
+	Weight float64 `json:"weight"`
 }
 
 // Op is one committed graph operation as stored in a [Journal]. Relations are
