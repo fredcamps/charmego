@@ -31,6 +31,10 @@
 //
 // [Graph.Add], [Graph.Update] and [Graph.Remove] each run as a single-operation
 // transaction.
+//
+// [Graph.ShortestPath] finds weighted paths with parallel Delta-Stepping
+// directly on the live graph; for many queries on a large graph, an analytic
+// snapshot (package olap) avoids re-reading the relations every time.
 package graph
 
 import (
@@ -43,14 +47,27 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/fredcamps/charmego/internal/sssp"
 )
 
 // DEFAULT_WEIGHT is the weight of a relation that carries no explicit cost.
 const DEFAULT_WEIGHT = 0
 
-// ErrIntegrity is the sentinel that every [IntegrityError] matches through
-// [errors.Is].
-var ErrIntegrity = errors.New("graph integrity violation")
+var (
+	// ErrIntegrity is the sentinel that every [IntegrityError] matches
+	// through [errors.Is].
+	ErrIntegrity = errors.New("graph integrity violation")
+	// ErrNoPath is returned by shortest-path search when no path connects
+	// two nodes.
+	ErrNoPath = errors.New("graph: no path")
+	// ErrNegativeWeight is returned by shortest-path search when it meets a
+	// negative relation weight, which Delta-Stepping cannot handle.
+	ErrNegativeWeight = errors.New("graph: negative relation weight")
+	// ErrInvalidOptions is returned by shortest-path search for invalid
+	// [ShortestPathOptions].
+	ErrInvalidOptions = errors.New("graph: invalid shortest-path options")
+)
 
 // --- Errors ---
 
@@ -973,4 +990,141 @@ func allMatches[T any](matches []*GraphNode[T], query string) ([]*GraphNode[T], 
 		return nil, &NotFoundError{Message: "graph nodes not found for metadata query: " + query}
 	}
 	return matches, nil
+}
+
+// --- Shortest paths ---
+
+// Path is a route between two nodes of a graph.
+type Path[T any] struct {
+	// Nodes lists the nodes from source to target, both included.
+	Nodes []*GraphNode[T]
+	// Cost is the sum of the relation weights along the path.
+	Cost float64
+}
+
+// ShortestPathOptions configures [Graph.ShortestPathWith]; see
+// [sssp.Options]. The default Delta is the mean positive weight of the
+// relations reachable from the source.
+type ShortestPathOptions = sssp.Options
+
+// ShortestPath returns the path of least total weight from source to target
+// along outgoing relations, using Delta-Stepping with the default options
+// (see [Graph.ShortestPathWith]).
+func (g *Graph[T]) ShortestPath(source, target string) (Path[T], error) {
+	return g.ShortestPathWith(source, target, ShortestPathOptions{})
+}
+
+// ShortestPathWith returns the path of least total weight from source to
+// target along outgoing relations (an undirected relation can be followed
+// both ways, since it is stored on both endpoints), computed with parallel
+// Delta-Stepping (see package [sssp]).
+//
+// Specification:
+//   - Under g's read lock, the part of g reachable from source is copied
+//     into a compact adjacency view, in O(V + E) of that part. The search
+//     then runs on the view without holding any lock, so it never blocks
+//     writers for longer than the copy.
+//   - The result describes the committed graph at the time of the copy.
+//
+// Errors:
+//   - [*NotFoundError] if g is nil or source or target is not a node of g.
+//   - [ErrInvalidOptions] for invalid options.
+//   - [ErrNoPath] if target is unreachable from source.
+//   - [ErrNegativeWeight] if the search meets a negative relation weight.
+//
+// Concurrency: safe for concurrent use; blocks while a transaction is open.
+// Must not be called from inside a transaction on g; use
+// [Tx.ShortestPathWith] there.
+func (g *Graph[T]) ShortestPathWith(source, target string, opts ShortestPathOptions) (Path[T], error) {
+	if g == nil {
+		return Path[T]{}, nodeNotFoundError(source)
+	}
+	g.mu.RLock()
+	view, err := g.pathViewLocked(source, target)
+	g.mu.RUnlock()
+	if err != nil {
+		return Path[T]{}, err
+	}
+	return view.shortestPath(opts)
+}
+
+// pathView is the adjacency of the nodes reachable from a source, in
+// compressed sparse row form, numbered in discovery order (the source is 0).
+type pathView[T any] struct {
+	nodes   []*GraphNode[T]
+	offsets []int // edges of node v: targets[offsets[v]:offsets[v+1]]
+	targets []int
+	weights []float64
+	target  *GraphNode[T]
+	to      int // number of target, or -1 if unreachable
+}
+
+// pathViewLocked copies the part of g reachable from source by a
+// breadth-first walk.
+//
+// Preconditions:
+//   - The caller holds g.mu (read or write).
+//
+// Errors:
+//   - [*NotFoundError] if source or target is not a node of g.
+func (g *Graph[T]) pathViewLocked(source, target string) (*pathView[T], error) {
+	from, err := g.findLocked(source)
+	if err != nil {
+		return nil, err
+	}
+	to, err := g.findLocked(target)
+	if err != nil {
+		return nil, err
+	}
+
+	view := &pathView[T]{nodes: []*GraphNode[T]{from}, offsets: []int{0}, target: to, to: -1}
+	number := map[*GraphNode[T]]int{from: 0}
+	for v := 0; v < len(view.nodes); v++ {
+		for _, e := range view.nodes[v].Relations() {
+			u, seen := number[e.Target]
+			if !seen {
+				u = len(view.nodes)
+				number[e.Target] = u
+				view.nodes = append(view.nodes, e.Target)
+			}
+			view.targets = append(view.targets, u)
+			view.weights = append(view.weights, e.Weight)
+		}
+		view.offsets = append(view.offsets, len(view.targets))
+	}
+	if n, ok := number[to]; ok {
+		view.to = n
+	}
+	return view, nil
+}
+
+func (v *pathView[T]) edges(n int) ([]int, []float64) {
+	lo, hi := v.offsets[n], v.offsets[n+1]
+	return v.targets[lo:hi], v.weights[lo:hi]
+}
+
+// shortestPath searches the view from its source to its target.
+func (v *pathView[T]) shortestPath(opts ShortestPathOptions) (Path[T], error) {
+	opts, err := opts.Normalize(sssp.MeanPositive(v.weights))
+	if err != nil {
+		return Path[T]{}, fmt.Errorf("%w: %w", ErrInvalidOptions, err)
+	}
+	to := v.to
+	if to < 0 {
+		return Path[T]{}, fmt.Errorf("%w: %q -> %q", ErrNoPath, v.nodes[0].Key(), v.target.Key())
+	}
+
+	result, err := sssp.Search(len(v.nodes), v.edges, 0, to, opts)
+	if err != nil {
+		if negative, ok := errors.AsType[*sssp.NegativeWeightError](err); ok {
+			return Path[T]{}, fmt.Errorf("%w: %q -> %q", ErrNegativeWeight, v.nodes[negative.From].Key(), v.nodes[negative.To].Key())
+		}
+		return Path[T]{}, err
+	}
+	numbers := result.Path(to)
+	nodes := make([]*GraphNode[T], len(numbers))
+	for i, n := range numbers {
+		nodes[i] = v.nodes[n]
+	}
+	return Path[T]{Nodes: nodes, Cost: result.Dist[to]}, nil
 }

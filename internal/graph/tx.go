@@ -270,6 +270,32 @@ func (tx *Tx[T]) FindByMetaData(query string) ([]*GraphNode[T], error) {
 	return allMatches(tx.graph.scanLocked(matchMetadata[T](query)), query)
 }
 
+// ShortestPath returns the shortest path from source to target as seen by
+// the transaction, including its own uncommitted changes, with the default
+// options. Search follows [Graph.ShortestPathWith].
+func (tx *Tx[T]) ShortestPath(source, target string) (Path[T], error) {
+	return tx.ShortestPathWith(source, target, ShortestPathOptions{})
+}
+
+// ShortestPathWith returns the shortest path from source to target as seen
+// by the transaction, including its own uncommitted changes. Search follows
+// [Graph.ShortestPathWith].
+//
+// Errors:
+//   - [ErrTxDone] if the transaction has ended.
+//   - Otherwise as [Graph.ShortestPathWith].
+func (tx *Tx[T]) ShortestPathWith(source, target string, opts ShortestPathOptions) (Path[T], error) {
+	if err := tx.acquire(); err != nil {
+		return Path[T]{}, err
+	}
+	view, err := tx.graph.pathViewLocked(source, target)
+	tx.mu.Unlock()
+	if err != nil {
+		return Path[T]{}, err
+	}
+	return view.shortestPath(opts)
+}
+
 // acquire locks tx for one method call.
 //
 // Postconditions:
