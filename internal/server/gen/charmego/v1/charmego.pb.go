@@ -13,8 +13,8 @@
 //     [a-z0-9_-] and start with a lowercase letter.
 //   - Errors map to status codes: missing object NOT_FOUND, duplicate
 //     ALREADY_EXISTS, invalid input INVALID_ARGUMENT, operation the store's
-//     engine does not support FAILED_PRECONDITION, server shutting down
-//     UNAVAILABLE.
+//     engine does not support FAILED_PRECONDITION, failed batch check
+//     ABORTED, server shutting down UNAVAILABLE.
 //
 // Statement classes, one service each:
 //   - DefinitionService (DDL): databases and stores.
@@ -1935,6 +1935,299 @@ func (*DeleteResponse) Descriptor() ([]byte, []int) {
 	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{32}
 }
 
+type BatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Store         *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"`           // required
+	Operations    []*Operation           `protobuf:"bytes,2,rep,name=operations,proto3" json:"operations,omitempty"` // required, 1-1000
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchRequest) Reset() {
+	*x = BatchRequest{}
+	mi := &file_charmego_v1_charmego_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchRequest) ProtoMessage() {}
+
+func (x *BatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_charmego_v1_charmego_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchRequest.ProtoReflect.Descriptor instead.
+func (*BatchRequest) Descriptor() ([]byte, []int) {
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *BatchRequest) GetStore() *StoreRef {
+	if x != nil {
+		return x.Store
+	}
+	return nil
+}
+
+func (x *BatchRequest) GetOperations() []*Operation {
+	if x != nil {
+		return x.Operations
+	}
+	return nil
+}
+
+type BatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BatchResponse) Reset() {
+	*x = BatchResponse{}
+	mi := &file_charmego_v1_charmego_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BatchResponse) ProtoMessage() {}
+
+func (x *BatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_charmego_v1_charmego_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BatchResponse.ProtoReflect.Descriptor instead.
+func (*BatchResponse) Descriptor() ([]byte, []int) {
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{34}
+}
+
+// Operation is one step of a batch; exactly one field is set.
+type Operation struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Op:
+	//
+	//	*Operation_Insert
+	//	*Operation_Upsert
+	//	*Operation_Update
+	//	*Operation_Delete
+	//	*Operation_Check
+	Op            isOperation_Op `protobuf_oneof:"op"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Operation) Reset() {
+	*x = Operation{}
+	mi := &file_charmego_v1_charmego_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Operation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Operation) ProtoMessage() {}
+
+func (x *Operation) ProtoReflect() protoreflect.Message {
+	mi := &file_charmego_v1_charmego_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Operation.ProtoReflect.Descriptor instead.
+func (*Operation) Descriptor() ([]byte, []int) {
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *Operation) GetOp() isOperation_Op {
+	if x != nil {
+		return x.Op
+	}
+	return nil
+}
+
+func (x *Operation) GetInsert() *Record {
+	if x != nil {
+		if x, ok := x.Op.(*Operation_Insert); ok {
+			return x.Insert
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetUpsert() *Record {
+	if x != nil {
+		if x, ok := x.Op.(*Operation_Upsert); ok {
+			return x.Upsert
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetUpdate() *Record {
+	if x != nil {
+		if x, ok := x.Op.(*Operation_Update); ok {
+			return x.Update
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetDelete() string {
+	if x != nil {
+		if x, ok := x.Op.(*Operation_Delete); ok {
+			return x.Delete
+		}
+	}
+	return ""
+}
+
+func (x *Operation) GetCheck() *Check {
+	if x != nil {
+		if x, ok := x.Op.(*Operation_Check); ok {
+			return x.Check
+		}
+	}
+	return nil
+}
+
+type isOperation_Op interface {
+	isOperation_Op()
+}
+
+type Operation_Insert struct {
+	Insert *Record `protobuf:"bytes,1,opt,name=insert,proto3,oneof"`
+}
+
+type Operation_Upsert struct {
+	Upsert *Record `protobuf:"bytes,2,opt,name=upsert,proto3,oneof"`
+}
+
+type Operation_Update struct {
+	Update *Record `protobuf:"bytes,3,opt,name=update,proto3,oneof"`
+}
+
+type Operation_Delete struct {
+	// ID of the record to delete.
+	Delete string `protobuf:"bytes,4,opt,name=delete,proto3,oneof"`
+}
+
+type Operation_Check struct {
+	Check *Check `protobuf:"bytes,5,opt,name=check,proto3,oneof"`
+}
+
+func (*Operation_Insert) isOperation_Op() {}
+
+func (*Operation_Upsert) isOperation_Op() {}
+
+func (*Operation_Update) isOperation_Op() {}
+
+func (*Operation_Delete) isOperation_Op() {}
+
+func (*Operation_Check) isOperation_Op() {}
+
+// Check is a precondition: it writes nothing and fails the batch with
+// ABORTED unless it holds.
+type Check struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // required
+	// Whether the record must exist (true) or must not exist (false).
+	Exists bool `protobuf:"varint,2,opt,name=exists,proto3" json:"exists,omitempty"`
+	// Also require, for an existing record, that its metadata equals metadata
+	// exactly (as Get returns it, after schema normalization).
+	MatchMetadata bool              `protobuf:"varint,3,opt,name=match_metadata,json=matchMetadata,proto3" json:"match_metadata,omitempty"`
+	Metadata      map[string]string `protobuf:"bytes,4,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Check) Reset() {
+	*x = Check{}
+	mi := &file_charmego_v1_charmego_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Check) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Check) ProtoMessage() {}
+
+func (x *Check) ProtoReflect() protoreflect.Message {
+	mi := &file_charmego_v1_charmego_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Check.ProtoReflect.Descriptor instead.
+func (*Check) Descriptor() ([]byte, []int) {
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *Check) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Check) GetExists() bool {
+	if x != nil {
+		return x.Exists
+	}
+	return false
+}
+
+func (x *Check) GetMatchMetadata() bool {
+	if x != nil {
+		return x.MatchMetadata
+	}
+	return false
+}
+
+func (x *Check) GetMetadata() map[string]string {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
 type GetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Store         *StoreRef              `protobuf:"bytes,1,opt,name=store,proto3" json:"store,omitempty"` // required
@@ -1945,7 +2238,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[33]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1957,7 +2250,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[33]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1970,7 +2263,7 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{33}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GetRequest) GetStore() *StoreRef {
@@ -1996,7 +2289,7 @@ type GetResponse struct {
 
 func (x *GetResponse) Reset() {
 	*x = GetResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[34]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2008,7 +2301,7 @@ func (x *GetResponse) String() string {
 func (*GetResponse) ProtoMessage() {}
 
 func (x *GetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[34]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2021,7 +2314,7 @@ func (x *GetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
 func (*GetResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{34}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *GetResponse) GetRecord() *Record {
@@ -2046,7 +2339,7 @@ type SearchRequest struct {
 
 func (x *SearchRequest) Reset() {
 	*x = SearchRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[35]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2058,7 +2351,7 @@ func (x *SearchRequest) String() string {
 func (*SearchRequest) ProtoMessage() {}
 
 func (x *SearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[35]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2071,7 +2364,7 @@ func (x *SearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
 func (*SearchRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{35}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SearchRequest) GetStore() *StoreRef {
@@ -2111,7 +2404,7 @@ type SearchResponse struct {
 
 func (x *SearchResponse) Reset() {
 	*x = SearchResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[36]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2123,7 +2416,7 @@ func (x *SearchResponse) String() string {
 func (*SearchResponse) ProtoMessage() {}
 
 func (x *SearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[36]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2136,7 +2429,7 @@ func (x *SearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
 func (*SearchResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{36}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *SearchResponse) GetHits() []*Hit {
@@ -2157,7 +2450,7 @@ type Hit struct {
 
 func (x *Hit) Reset() {
 	*x = Hit{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[37]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2169,7 +2462,7 @@ func (x *Hit) String() string {
 func (*Hit) ProtoMessage() {}
 
 func (x *Hit) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[37]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2182,7 +2475,7 @@ func (x *Hit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hit.ProtoReflect.Descriptor instead.
 func (*Hit) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{37}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *Hit) GetRecord() *Record {
@@ -2208,7 +2501,7 @@ type CountRequest struct {
 
 func (x *CountRequest) Reset() {
 	*x = CountRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[38]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2220,7 +2513,7 @@ func (x *CountRequest) String() string {
 func (*CountRequest) ProtoMessage() {}
 
 func (x *CountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[38]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2233,7 +2526,7 @@ func (x *CountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountRequest.ProtoReflect.Descriptor instead.
 func (*CountRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{38}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *CountRequest) GetStore() *StoreRef {
@@ -2252,7 +2545,7 @@ type CountResponse struct {
 
 func (x *CountResponse) Reset() {
 	*x = CountResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[39]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2264,7 +2557,7 @@ func (x *CountResponse) String() string {
 func (*CountResponse) ProtoMessage() {}
 
 func (x *CountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[39]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2277,7 +2570,7 @@ func (x *CountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountResponse.ProtoReflect.Descriptor instead.
 func (*CountResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{39}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *CountResponse) GetCount() uint64 {
@@ -2302,7 +2595,7 @@ type ShortestPathRequest struct {
 
 func (x *ShortestPathRequest) Reset() {
 	*x = ShortestPathRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[40]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2314,7 +2607,7 @@ func (x *ShortestPathRequest) String() string {
 func (*ShortestPathRequest) ProtoMessage() {}
 
 func (x *ShortestPathRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[40]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2327,7 +2620,7 @@ func (x *ShortestPathRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShortestPathRequest.ProtoReflect.Descriptor instead.
 func (*ShortestPathRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{40}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ShortestPathRequest) GetStore() *StoreRef {
@@ -2375,7 +2668,7 @@ type ShortestPathResponse struct {
 
 func (x *ShortestPathResponse) Reset() {
 	*x = ShortestPathResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[41]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2387,7 +2680,7 @@ func (x *ShortestPathResponse) String() string {
 func (*ShortestPathResponse) ProtoMessage() {}
 
 func (x *ShortestPathResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[41]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2400,7 +2693,7 @@ func (x *ShortestPathResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShortestPathResponse.ProtoReflect.Descriptor instead.
 func (*ShortestPathResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{41}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ShortestPathResponse) GetNodes() []string {
@@ -2429,7 +2722,7 @@ type BreadthFirstRequest struct {
 
 func (x *BreadthFirstRequest) Reset() {
 	*x = BreadthFirstRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[42]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2441,7 +2734,7 @@ func (x *BreadthFirstRequest) String() string {
 func (*BreadthFirstRequest) ProtoMessage() {}
 
 func (x *BreadthFirstRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[42]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2454,7 +2747,7 @@ func (x *BreadthFirstRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreadthFirstRequest.ProtoReflect.Descriptor instead.
 func (*BreadthFirstRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{42}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *BreadthFirstRequest) GetStore() *StoreRef {
@@ -2487,7 +2780,7 @@ type BreadthFirstResponse struct {
 
 func (x *BreadthFirstResponse) Reset() {
 	*x = BreadthFirstResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[43]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2499,7 +2792,7 @@ func (x *BreadthFirstResponse) String() string {
 func (*BreadthFirstResponse) ProtoMessage() {}
 
 func (x *BreadthFirstResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[43]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2512,7 +2805,7 @@ func (x *BreadthFirstResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreadthFirstResponse.ProtoReflect.Descriptor instead.
 func (*BreadthFirstResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{43}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *BreadthFirstResponse) GetDepths() map[string]uint32 {
@@ -2539,7 +2832,7 @@ type PageRankRequest struct {
 
 func (x *PageRankRequest) Reset() {
 	*x = PageRankRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[44]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2551,7 +2844,7 @@ func (x *PageRankRequest) String() string {
 func (*PageRankRequest) ProtoMessage() {}
 
 func (x *PageRankRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[44]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2564,7 +2857,7 @@ func (x *PageRankRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PageRankRequest.ProtoReflect.Descriptor instead.
 func (*PageRankRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{44}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *PageRankRequest) GetStore() *StoreRef {
@@ -2614,7 +2907,7 @@ type PageRankResponse struct {
 
 func (x *PageRankResponse) Reset() {
 	*x = PageRankResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[45]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2626,7 +2919,7 @@ func (x *PageRankResponse) String() string {
 func (*PageRankResponse) ProtoMessage() {}
 
 func (x *PageRankResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[45]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2639,7 +2932,7 @@ func (x *PageRankResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PageRankResponse.ProtoReflect.Descriptor instead.
 func (*PageRankResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{45}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *PageRankResponse) GetScores() []*Score {
@@ -2674,7 +2967,7 @@ type TopByDegreeRequest struct {
 
 func (x *TopByDegreeRequest) Reset() {
 	*x = TopByDegreeRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[46]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2686,7 +2979,7 @@ func (x *TopByDegreeRequest) String() string {
 func (*TopByDegreeRequest) ProtoMessage() {}
 
 func (x *TopByDegreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[46]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2699,7 +2992,7 @@ func (x *TopByDegreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopByDegreeRequest.ProtoReflect.Descriptor instead.
 func (*TopByDegreeRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{46}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *TopByDegreeRequest) GetStore() *StoreRef {
@@ -2732,7 +3025,7 @@ type TopByDegreeResponse struct {
 
 func (x *TopByDegreeResponse) Reset() {
 	*x = TopByDegreeResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[47]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2744,7 +3037,7 @@ func (x *TopByDegreeResponse) String() string {
 func (*TopByDegreeResponse) ProtoMessage() {}
 
 func (x *TopByDegreeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[47]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2757,7 +3050,7 @@ func (x *TopByDegreeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TopByDegreeResponse.ProtoReflect.Descriptor instead.
 func (*TopByDegreeResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{47}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *TopByDegreeResponse) GetScores() []*Score {
@@ -2777,7 +3070,7 @@ type Score struct {
 
 func (x *Score) Reset() {
 	*x = Score{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[48]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2789,7 +3082,7 @@ func (x *Score) String() string {
 func (*Score) ProtoMessage() {}
 
 func (x *Score) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[48]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2802,7 +3095,7 @@ func (x *Score) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Score.ProtoReflect.Descriptor instead.
 func (*Score) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{48}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *Score) GetId() string {
@@ -2828,7 +3121,7 @@ type ConnectedComponentsRequest struct {
 
 func (x *ConnectedComponentsRequest) Reset() {
 	*x = ConnectedComponentsRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[49]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2840,7 +3133,7 @@ func (x *ConnectedComponentsRequest) String() string {
 func (*ConnectedComponentsRequest) ProtoMessage() {}
 
 func (x *ConnectedComponentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[49]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2853,7 +3146,7 @@ func (x *ConnectedComponentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectedComponentsRequest.ProtoReflect.Descriptor instead.
 func (*ConnectedComponentsRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{49}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ConnectedComponentsRequest) GetStore() *StoreRef {
@@ -2872,7 +3165,7 @@ type ConnectedComponentsResponse struct {
 
 func (x *ConnectedComponentsResponse) Reset() {
 	*x = ConnectedComponentsResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[50]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2884,7 +3177,7 @@ func (x *ConnectedComponentsResponse) String() string {
 func (*ConnectedComponentsResponse) ProtoMessage() {}
 
 func (x *ConnectedComponentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[50]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2897,7 +3190,7 @@ func (x *ConnectedComponentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectedComponentsResponse.ProtoReflect.Descriptor instead.
 func (*ConnectedComponentsResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{50}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ConnectedComponentsResponse) GetComponents() []*Component {
@@ -2916,7 +3209,7 @@ type Component struct {
 
 func (x *Component) Reset() {
 	*x = Component{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[51]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2928,7 +3221,7 @@ func (x *Component) String() string {
 func (*Component) ProtoMessage() {}
 
 func (x *Component) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[51]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2941,7 +3234,7 @@ func (x *Component) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Component.ProtoReflect.Descriptor instead.
 func (*Component) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{51}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *Component) GetIds() []string {
@@ -2961,7 +3254,7 @@ type CountByRequest struct {
 
 func (x *CountByRequest) Reset() {
 	*x = CountByRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[52]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2973,7 +3266,7 @@ func (x *CountByRequest) String() string {
 func (*CountByRequest) ProtoMessage() {}
 
 func (x *CountByRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[52]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2986,7 +3279,7 @@ func (x *CountByRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountByRequest.ProtoReflect.Descriptor instead.
 func (*CountByRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{52}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *CountByRequest) GetStore() *StoreRef {
@@ -3012,7 +3305,7 @@ type CountByResponse struct {
 
 func (x *CountByResponse) Reset() {
 	*x = CountByResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[53]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3024,7 +3317,7 @@ func (x *CountByResponse) String() string {
 func (*CountByResponse) ProtoMessage() {}
 
 func (x *CountByResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[53]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3037,7 +3330,7 @@ func (x *CountByResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CountByResponse.ProtoReflect.Descriptor instead.
 func (*CountByResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{53}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *CountByResponse) GetCounts() map[string]uint64 {
@@ -3059,7 +3352,7 @@ type CreateUserRequest struct {
 
 func (x *CreateUserRequest) Reset() {
 	*x = CreateUserRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[54]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3071,7 +3364,7 @@ func (x *CreateUserRequest) String() string {
 func (*CreateUserRequest) ProtoMessage() {}
 
 func (x *CreateUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[54]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3084,7 +3377,7 @@ func (x *CreateUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateUserRequest.ProtoReflect.Descriptor instead.
 func (*CreateUserRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{54}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *CreateUserRequest) GetUsername() string {
@@ -3116,7 +3409,7 @@ type CreateUserResponse struct {
 
 func (x *CreateUserResponse) Reset() {
 	*x = CreateUserResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[55]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3128,7 +3421,7 @@ func (x *CreateUserResponse) String() string {
 func (*CreateUserResponse) ProtoMessage() {}
 
 func (x *CreateUserResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[55]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3141,7 +3434,7 @@ func (x *CreateUserResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateUserResponse.ProtoReflect.Descriptor instead.
 func (*CreateUserResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{55}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{59}
 }
 
 type DropUserRequest struct {
@@ -3153,7 +3446,7 @@ type DropUserRequest struct {
 
 func (x *DropUserRequest) Reset() {
 	*x = DropUserRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[56]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3165,7 +3458,7 @@ func (x *DropUserRequest) String() string {
 func (*DropUserRequest) ProtoMessage() {}
 
 func (x *DropUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[56]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3178,7 +3471,7 @@ func (x *DropUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropUserRequest.ProtoReflect.Descriptor instead.
 func (*DropUserRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{56}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *DropUserRequest) GetUsername() string {
@@ -3196,7 +3489,7 @@ type DropUserResponse struct {
 
 func (x *DropUserResponse) Reset() {
 	*x = DropUserResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[57]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3208,7 +3501,7 @@ func (x *DropUserResponse) String() string {
 func (*DropUserResponse) ProtoMessage() {}
 
 func (x *DropUserResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[57]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3221,7 +3514,7 @@ func (x *DropUserResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DropUserResponse.ProtoReflect.Descriptor instead.
 func (*DropUserResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{57}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{61}
 }
 
 type ChangePasswordRequest struct {
@@ -3234,7 +3527,7 @@ type ChangePasswordRequest struct {
 
 func (x *ChangePasswordRequest) Reset() {
 	*x = ChangePasswordRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[58]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3246,7 +3539,7 @@ func (x *ChangePasswordRequest) String() string {
 func (*ChangePasswordRequest) ProtoMessage() {}
 
 func (x *ChangePasswordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[58]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3259,7 +3552,7 @@ func (x *ChangePasswordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangePasswordRequest.ProtoReflect.Descriptor instead.
 func (*ChangePasswordRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{58}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ChangePasswordRequest) GetUsername() string {
@@ -3284,7 +3577,7 @@ type ChangePasswordResponse struct {
 
 func (x *ChangePasswordResponse) Reset() {
 	*x = ChangePasswordResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[59]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3296,7 +3589,7 @@ func (x *ChangePasswordResponse) String() string {
 func (*ChangePasswordResponse) ProtoMessage() {}
 
 func (x *ChangePasswordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[59]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3309,7 +3602,7 @@ func (x *ChangePasswordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangePasswordResponse.ProtoReflect.Descriptor instead.
 func (*ChangePasswordResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{59}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{63}
 }
 
 type ListUsersRequest struct {
@@ -3320,7 +3613,7 @@ type ListUsersRequest struct {
 
 func (x *ListUsersRequest) Reset() {
 	*x = ListUsersRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[60]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3332,7 +3625,7 @@ func (x *ListUsersRequest) String() string {
 func (*ListUsersRequest) ProtoMessage() {}
 
 func (x *ListUsersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[60]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3345,7 +3638,7 @@ func (x *ListUsersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUsersRequest.ProtoReflect.Descriptor instead.
 func (*ListUsersRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{60}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{64}
 }
 
 type ListUsersResponse struct {
@@ -3357,7 +3650,7 @@ type ListUsersResponse struct {
 
 func (x *ListUsersResponse) Reset() {
 	*x = ListUsersResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[61]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3369,7 +3662,7 @@ func (x *ListUsersResponse) String() string {
 func (*ListUsersResponse) ProtoMessage() {}
 
 func (x *ListUsersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[61]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3382,7 +3675,7 @@ func (x *ListUsersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUsersResponse.ProtoReflect.Descriptor instead.
 func (*ListUsersResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{61}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ListUsersResponse) GetUsers() []*User {
@@ -3403,7 +3696,7 @@ type User struct {
 
 func (x *User) Reset() {
 	*x = User{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[62]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3415,7 +3708,7 @@ func (x *User) String() string {
 func (*User) ProtoMessage() {}
 
 func (x *User) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[62]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3428,7 +3721,7 @@ func (x *User) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use User.ProtoReflect.Descriptor instead.
 func (*User) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{62}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *User) GetUsername() string {
@@ -3463,7 +3756,7 @@ type Grant struct {
 
 func (x *Grant) Reset() {
 	*x = Grant{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[63]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3475,7 +3768,7 @@ func (x *Grant) String() string {
 func (*Grant) ProtoMessage() {}
 
 func (x *Grant) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[63]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3488,7 +3781,7 @@ func (x *Grant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Grant.ProtoReflect.Descriptor instead.
 func (*Grant) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{63}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *Grant) GetDatabase() string {
@@ -3515,7 +3808,7 @@ type GrantRequest struct {
 
 func (x *GrantRequest) Reset() {
 	*x = GrantRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[64]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3527,7 +3820,7 @@ func (x *GrantRequest) String() string {
 func (*GrantRequest) ProtoMessage() {}
 
 func (x *GrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[64]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3540,7 +3833,7 @@ func (x *GrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantRequest.ProtoReflect.Descriptor instead.
 func (*GrantRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{64}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *GrantRequest) GetUsername() string {
@@ -3565,7 +3858,7 @@ type GrantResponse struct {
 
 func (x *GrantResponse) Reset() {
 	*x = GrantResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[65]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3577,7 +3870,7 @@ func (x *GrantResponse) String() string {
 func (*GrantResponse) ProtoMessage() {}
 
 func (x *GrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[65]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3590,7 +3883,7 @@ func (x *GrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantResponse.ProtoReflect.Descriptor instead.
 func (*GrantResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{65}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{69}
 }
 
 type RevokeRequest struct {
@@ -3603,7 +3896,7 @@ type RevokeRequest struct {
 
 func (x *RevokeRequest) Reset() {
 	*x = RevokeRequest{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[66]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3615,7 +3908,7 @@ func (x *RevokeRequest) String() string {
 func (*RevokeRequest) ProtoMessage() {}
 
 func (x *RevokeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[66]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3628,7 +3921,7 @@ func (x *RevokeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeRequest.ProtoReflect.Descriptor instead.
 func (*RevokeRequest) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{66}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *RevokeRequest) GetUsername() string {
@@ -3653,7 +3946,7 @@ type RevokeResponse struct {
 
 func (x *RevokeResponse) Reset() {
 	*x = RevokeResponse{}
-	mi := &file_charmego_v1_charmego_proto_msgTypes[67]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3665,7 +3958,7 @@ func (x *RevokeResponse) String() string {
 func (*RevokeResponse) ProtoMessage() {}
 
 func (x *RevokeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_charmego_v1_charmego_proto_msgTypes[67]
+	mi := &file_charmego_v1_charmego_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3678,7 +3971,7 @@ func (x *RevokeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeResponse.ProtoReflect.Descriptor instead.
 func (*RevokeResponse) Descriptor() ([]byte, []int) {
-	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{67}
+	return file_charmego_v1_charmego_proto_rawDescGZIP(), []int{71}
 }
 
 var File_charmego_v1_charmego_proto protoreflect.FileDescriptor
@@ -3780,7 +4073,28 @@ const file_charmego_v1_charmego_proto_rawDesc = "" +
 	"\rDeleteRequest\x12+\n" +
 	"\x05store\x18\x01 \x01(\v2\x15.charmego.v1.StoreRefR\x05store\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"\x10\n" +
-	"\x0eDeleteResponse\"I\n" +
+	"\x0eDeleteResponse\"s\n" +
+	"\fBatchRequest\x12+\n" +
+	"\x05store\x18\x01 \x01(\v2\x15.charmego.v1.StoreRefR\x05store\x126\n" +
+	"\n" +
+	"operations\x18\x02 \x03(\v2\x16.charmego.v1.OperationR\n" +
+	"operations\"\x0f\n" +
+	"\rBatchResponse\"\xe4\x01\n" +
+	"\tOperation\x12-\n" +
+	"\x06insert\x18\x01 \x01(\v2\x13.charmego.v1.RecordH\x00R\x06insert\x12-\n" +
+	"\x06upsert\x18\x02 \x01(\v2\x13.charmego.v1.RecordH\x00R\x06upsert\x12-\n" +
+	"\x06update\x18\x03 \x01(\v2\x13.charmego.v1.RecordH\x00R\x06update\x12\x18\n" +
+	"\x06delete\x18\x04 \x01(\tH\x00R\x06delete\x12*\n" +
+	"\x05check\x18\x05 \x01(\v2\x12.charmego.v1.CheckH\x00R\x05checkB\x04\n" +
+	"\x02op\"\xd1\x01\n" +
+	"\x05Check\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06exists\x18\x02 \x01(\bR\x06exists\x12%\n" +
+	"\x0ematch_metadata\x18\x03 \x01(\bR\rmatchMetadata\x12<\n" +
+	"\bmetadata\x18\x04 \x03(\v2 .charmego.v1.Check.MetadataEntryR\bmetadata\x1a;\n" +
+	"\rMetadataEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"I\n" +
 	"\n" +
 	"GetRequest\x12+\n" +
 	"\x05store\x18\x01 \x01(\v2\x15.charmego.v1.StoreRefR\x05store\x12\x0e\n" +
@@ -3925,12 +4239,13 @@ const file_charmego_v1_charmego_proto_rawDesc = "" +
 	"\tDropStore\x12\x1d.charmego.v1.DropStoreRequest\x1a\x1e.charmego.v1.DropStoreResponse\x12M\n" +
 	"\n" +
 	"ListStores\x12\x1e.charmego.v1.ListStoresRequest\x1a\x1f.charmego.v1.ListStoresResponse\x12V\n" +
-	"\rDescribeStore\x12!.charmego.v1.DescribeStoreRequest\x1a\".charmego.v1.DescribeStoreResponse2\x99\x02\n" +
+	"\rDescribeStore\x12!.charmego.v1.DescribeStoreRequest\x1a\".charmego.v1.DescribeStoreResponse2\xd9\x02\n" +
 	"\vDataService\x12A\n" +
 	"\x06Insert\x12\x1a.charmego.v1.InsertRequest\x1a\x1b.charmego.v1.InsertResponse\x12A\n" +
 	"\x06Upsert\x12\x1a.charmego.v1.UpsertRequest\x1a\x1b.charmego.v1.UpsertResponse\x12A\n" +
 	"\x06Update\x12\x1a.charmego.v1.UpdateRequest\x1a\x1b.charmego.v1.UpdateResponse\x12A\n" +
-	"\x06Delete\x12\x1a.charmego.v1.DeleteRequest\x1a\x1b.charmego.v1.DeleteResponse2\xc0\x05\n" +
+	"\x06Delete\x12\x1a.charmego.v1.DeleteRequest\x1a\x1b.charmego.v1.DeleteResponse\x12>\n" +
+	"\x05Batch\x12\x19.charmego.v1.BatchRequest\x1a\x1a.charmego.v1.BatchResponse2\xc0\x05\n" +
 	"\fQueryService\x128\n" +
 	"\x03Get\x12\x17.charmego.v1.GetRequest\x1a\x18.charmego.v1.GetResponse\x12A\n" +
 	"\x06Search\x12\x1a.charmego.v1.SearchRequest\x1a\x1b.charmego.v1.SearchResponse\x12>\n" +
@@ -3963,7 +4278,7 @@ func file_charmego_v1_charmego_proto_rawDescGZIP() []byte {
 }
 
 var file_charmego_v1_charmego_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_charmego_v1_charmego_proto_msgTypes = make([]protoimpl.MessageInfo, 72)
+var file_charmego_v1_charmego_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
 var file_charmego_v1_charmego_proto_goTypes = []any{
 	(Engine)(0),                         // 0: charmego.v1.Engine
 	(Metric)(0),                         // 1: charmego.v1.Metric
@@ -4003,51 +4318,56 @@ var file_charmego_v1_charmego_proto_goTypes = []any{
 	(*UpdateResponse)(nil),              // 35: charmego.v1.UpdateResponse
 	(*DeleteRequest)(nil),               // 36: charmego.v1.DeleteRequest
 	(*DeleteResponse)(nil),              // 37: charmego.v1.DeleteResponse
-	(*GetRequest)(nil),                  // 38: charmego.v1.GetRequest
-	(*GetResponse)(nil),                 // 39: charmego.v1.GetResponse
-	(*SearchRequest)(nil),               // 40: charmego.v1.SearchRequest
-	(*SearchResponse)(nil),              // 41: charmego.v1.SearchResponse
-	(*Hit)(nil),                         // 42: charmego.v1.Hit
-	(*CountRequest)(nil),                // 43: charmego.v1.CountRequest
-	(*CountResponse)(nil),               // 44: charmego.v1.CountResponse
-	(*ShortestPathRequest)(nil),         // 45: charmego.v1.ShortestPathRequest
-	(*ShortestPathResponse)(nil),        // 46: charmego.v1.ShortestPathResponse
-	(*BreadthFirstRequest)(nil),         // 47: charmego.v1.BreadthFirstRequest
-	(*BreadthFirstResponse)(nil),        // 48: charmego.v1.BreadthFirstResponse
-	(*PageRankRequest)(nil),             // 49: charmego.v1.PageRankRequest
-	(*PageRankResponse)(nil),            // 50: charmego.v1.PageRankResponse
-	(*TopByDegreeRequest)(nil),          // 51: charmego.v1.TopByDegreeRequest
-	(*TopByDegreeResponse)(nil),         // 52: charmego.v1.TopByDegreeResponse
-	(*Score)(nil),                       // 53: charmego.v1.Score
-	(*ConnectedComponentsRequest)(nil),  // 54: charmego.v1.ConnectedComponentsRequest
-	(*ConnectedComponentsResponse)(nil), // 55: charmego.v1.ConnectedComponentsResponse
-	(*Component)(nil),                   // 56: charmego.v1.Component
-	(*CountByRequest)(nil),              // 57: charmego.v1.CountByRequest
-	(*CountByResponse)(nil),             // 58: charmego.v1.CountByResponse
-	(*CreateUserRequest)(nil),           // 59: charmego.v1.CreateUserRequest
-	(*CreateUserResponse)(nil),          // 60: charmego.v1.CreateUserResponse
-	(*DropUserRequest)(nil),             // 61: charmego.v1.DropUserRequest
-	(*DropUserResponse)(nil),            // 62: charmego.v1.DropUserResponse
-	(*ChangePasswordRequest)(nil),       // 63: charmego.v1.ChangePasswordRequest
-	(*ChangePasswordResponse)(nil),      // 64: charmego.v1.ChangePasswordResponse
-	(*ListUsersRequest)(nil),            // 65: charmego.v1.ListUsersRequest
-	(*ListUsersResponse)(nil),           // 66: charmego.v1.ListUsersResponse
-	(*User)(nil),                        // 67: charmego.v1.User
-	(*Grant)(nil),                       // 68: charmego.v1.Grant
-	(*GrantRequest)(nil),                // 69: charmego.v1.GrantRequest
-	(*GrantResponse)(nil),               // 70: charmego.v1.GrantResponse
-	(*RevokeRequest)(nil),               // 71: charmego.v1.RevokeRequest
-	(*RevokeResponse)(nil),              // 72: charmego.v1.RevokeResponse
-	nil,                                 // 73: charmego.v1.Record.MetadataEntry
-	nil,                                 // 74: charmego.v1.Schema.FieldsEntry
-	nil,                                 // 75: charmego.v1.BreadthFirstResponse.DepthsEntry
-	nil,                                 // 76: charmego.v1.CountByResponse.CountsEntry
+	(*BatchRequest)(nil),                // 38: charmego.v1.BatchRequest
+	(*BatchResponse)(nil),               // 39: charmego.v1.BatchResponse
+	(*Operation)(nil),                   // 40: charmego.v1.Operation
+	(*Check)(nil),                       // 41: charmego.v1.Check
+	(*GetRequest)(nil),                  // 42: charmego.v1.GetRequest
+	(*GetResponse)(nil),                 // 43: charmego.v1.GetResponse
+	(*SearchRequest)(nil),               // 44: charmego.v1.SearchRequest
+	(*SearchResponse)(nil),              // 45: charmego.v1.SearchResponse
+	(*Hit)(nil),                         // 46: charmego.v1.Hit
+	(*CountRequest)(nil),                // 47: charmego.v1.CountRequest
+	(*CountResponse)(nil),               // 48: charmego.v1.CountResponse
+	(*ShortestPathRequest)(nil),         // 49: charmego.v1.ShortestPathRequest
+	(*ShortestPathResponse)(nil),        // 50: charmego.v1.ShortestPathResponse
+	(*BreadthFirstRequest)(nil),         // 51: charmego.v1.BreadthFirstRequest
+	(*BreadthFirstResponse)(nil),        // 52: charmego.v1.BreadthFirstResponse
+	(*PageRankRequest)(nil),             // 53: charmego.v1.PageRankRequest
+	(*PageRankResponse)(nil),            // 54: charmego.v1.PageRankResponse
+	(*TopByDegreeRequest)(nil),          // 55: charmego.v1.TopByDegreeRequest
+	(*TopByDegreeResponse)(nil),         // 56: charmego.v1.TopByDegreeResponse
+	(*Score)(nil),                       // 57: charmego.v1.Score
+	(*ConnectedComponentsRequest)(nil),  // 58: charmego.v1.ConnectedComponentsRequest
+	(*ConnectedComponentsResponse)(nil), // 59: charmego.v1.ConnectedComponentsResponse
+	(*Component)(nil),                   // 60: charmego.v1.Component
+	(*CountByRequest)(nil),              // 61: charmego.v1.CountByRequest
+	(*CountByResponse)(nil),             // 62: charmego.v1.CountByResponse
+	(*CreateUserRequest)(nil),           // 63: charmego.v1.CreateUserRequest
+	(*CreateUserResponse)(nil),          // 64: charmego.v1.CreateUserResponse
+	(*DropUserRequest)(nil),             // 65: charmego.v1.DropUserRequest
+	(*DropUserResponse)(nil),            // 66: charmego.v1.DropUserResponse
+	(*ChangePasswordRequest)(nil),       // 67: charmego.v1.ChangePasswordRequest
+	(*ChangePasswordResponse)(nil),      // 68: charmego.v1.ChangePasswordResponse
+	(*ListUsersRequest)(nil),            // 69: charmego.v1.ListUsersRequest
+	(*ListUsersResponse)(nil),           // 70: charmego.v1.ListUsersResponse
+	(*User)(nil),                        // 71: charmego.v1.User
+	(*Grant)(nil),                       // 72: charmego.v1.Grant
+	(*GrantRequest)(nil),                // 73: charmego.v1.GrantRequest
+	(*GrantResponse)(nil),               // 74: charmego.v1.GrantResponse
+	(*RevokeRequest)(nil),               // 75: charmego.v1.RevokeRequest
+	(*RevokeResponse)(nil),              // 76: charmego.v1.RevokeResponse
+	nil,                                 // 77: charmego.v1.Record.MetadataEntry
+	nil,                                 // 78: charmego.v1.Schema.FieldsEntry
+	nil,                                 // 79: charmego.v1.Check.MetadataEntry
+	nil,                                 // 80: charmego.v1.BreadthFirstResponse.DepthsEntry
+	nil,                                 // 81: charmego.v1.CountByResponse.CountsEntry
 }
 var file_charmego_v1_charmego_proto_depIdxs = []int32{
-	73, // 0: charmego.v1.Record.metadata:type_name -> charmego.v1.Record.MetadataEntry
+	77, // 0: charmego.v1.Record.metadata:type_name -> charmego.v1.Record.MetadataEntry
 	10, // 1: charmego.v1.Record.edges:type_name -> charmego.v1.Edge
 	2,  // 2: charmego.v1.Field.type:type_name -> charmego.v1.FieldType
-	74, // 3: charmego.v1.Schema.fields:type_name -> charmego.v1.Schema.FieldsEntry
+	78, // 3: charmego.v1.Schema.fields:type_name -> charmego.v1.Schema.FieldsEntry
 	13, // 4: charmego.v1.Schema.edges:type_name -> charmego.v1.EdgeRule
 	9,  // 5: charmego.v1.CreateStoreRequest.store:type_name -> charmego.v1.StoreRef
 	0,  // 6: charmego.v1.CreateStoreRequest.engine:type_name -> charmego.v1.Engine
@@ -4068,90 +4388,99 @@ var file_charmego_v1_charmego_proto_depIdxs = []int32{
 	9,  // 21: charmego.v1.UpdateRequest.store:type_name -> charmego.v1.StoreRef
 	11, // 22: charmego.v1.UpdateRequest.record:type_name -> charmego.v1.Record
 	9,  // 23: charmego.v1.DeleteRequest.store:type_name -> charmego.v1.StoreRef
-	9,  // 24: charmego.v1.GetRequest.store:type_name -> charmego.v1.StoreRef
-	11, // 25: charmego.v1.GetResponse.record:type_name -> charmego.v1.Record
-	9,  // 26: charmego.v1.SearchRequest.store:type_name -> charmego.v1.StoreRef
-	42, // 27: charmego.v1.SearchResponse.hits:type_name -> charmego.v1.Hit
-	11, // 28: charmego.v1.Hit.record:type_name -> charmego.v1.Record
-	9,  // 29: charmego.v1.CountRequest.store:type_name -> charmego.v1.StoreRef
-	9,  // 30: charmego.v1.ShortestPathRequest.store:type_name -> charmego.v1.StoreRef
-	9,  // 31: charmego.v1.BreadthFirstRequest.store:type_name -> charmego.v1.StoreRef
-	75, // 32: charmego.v1.BreadthFirstResponse.depths:type_name -> charmego.v1.BreadthFirstResponse.DepthsEntry
-	9,  // 33: charmego.v1.PageRankRequest.store:type_name -> charmego.v1.StoreRef
-	53, // 34: charmego.v1.PageRankResponse.scores:type_name -> charmego.v1.Score
-	9,  // 35: charmego.v1.TopByDegreeRequest.store:type_name -> charmego.v1.StoreRef
-	3,  // 36: charmego.v1.TopByDegreeRequest.direction:type_name -> charmego.v1.Direction
-	53, // 37: charmego.v1.TopByDegreeResponse.scores:type_name -> charmego.v1.Score
-	9,  // 38: charmego.v1.ConnectedComponentsRequest.store:type_name -> charmego.v1.StoreRef
-	56, // 39: charmego.v1.ConnectedComponentsResponse.components:type_name -> charmego.v1.Component
-	9,  // 40: charmego.v1.CountByRequest.store:type_name -> charmego.v1.StoreRef
-	76, // 41: charmego.v1.CountByResponse.counts:type_name -> charmego.v1.CountByResponse.CountsEntry
-	67, // 42: charmego.v1.ListUsersResponse.users:type_name -> charmego.v1.User
-	68, // 43: charmego.v1.User.grants:type_name -> charmego.v1.Grant
-	4,  // 44: charmego.v1.Grant.privilege:type_name -> charmego.v1.Privilege
-	68, // 45: charmego.v1.GrantRequest.grant:type_name -> charmego.v1.Grant
-	12, // 46: charmego.v1.Schema.FieldsEntry.value:type_name -> charmego.v1.Field
-	5,  // 47: charmego.v1.AuthService.Login:input_type -> charmego.v1.LoginRequest
-	7,  // 48: charmego.v1.AuthService.Logout:input_type -> charmego.v1.LogoutRequest
-	15, // 49: charmego.v1.DefinitionService.CreateDatabase:input_type -> charmego.v1.CreateDatabaseRequest
-	17, // 50: charmego.v1.DefinitionService.DropDatabase:input_type -> charmego.v1.DropDatabaseRequest
-	19, // 51: charmego.v1.DefinitionService.ListDatabases:input_type -> charmego.v1.ListDatabasesRequest
-	21, // 52: charmego.v1.DefinitionService.CreateStore:input_type -> charmego.v1.CreateStoreRequest
-	23, // 53: charmego.v1.DefinitionService.DropStore:input_type -> charmego.v1.DropStoreRequest
-	25, // 54: charmego.v1.DefinitionService.ListStores:input_type -> charmego.v1.ListStoresRequest
-	27, // 55: charmego.v1.DefinitionService.DescribeStore:input_type -> charmego.v1.DescribeStoreRequest
-	30, // 56: charmego.v1.DataService.Insert:input_type -> charmego.v1.InsertRequest
-	32, // 57: charmego.v1.DataService.Upsert:input_type -> charmego.v1.UpsertRequest
-	34, // 58: charmego.v1.DataService.Update:input_type -> charmego.v1.UpdateRequest
-	36, // 59: charmego.v1.DataService.Delete:input_type -> charmego.v1.DeleteRequest
-	38, // 60: charmego.v1.QueryService.Get:input_type -> charmego.v1.GetRequest
-	40, // 61: charmego.v1.QueryService.Search:input_type -> charmego.v1.SearchRequest
-	43, // 62: charmego.v1.QueryService.Count:input_type -> charmego.v1.CountRequest
-	45, // 63: charmego.v1.QueryService.ShortestPath:input_type -> charmego.v1.ShortestPathRequest
-	47, // 64: charmego.v1.QueryService.BreadthFirst:input_type -> charmego.v1.BreadthFirstRequest
-	49, // 65: charmego.v1.QueryService.PageRank:input_type -> charmego.v1.PageRankRequest
-	51, // 66: charmego.v1.QueryService.TopByDegree:input_type -> charmego.v1.TopByDegreeRequest
-	54, // 67: charmego.v1.QueryService.ConnectedComponents:input_type -> charmego.v1.ConnectedComponentsRequest
-	57, // 68: charmego.v1.QueryService.CountBy:input_type -> charmego.v1.CountByRequest
-	59, // 69: charmego.v1.ControlService.CreateUser:input_type -> charmego.v1.CreateUserRequest
-	61, // 70: charmego.v1.ControlService.DropUser:input_type -> charmego.v1.DropUserRequest
-	63, // 71: charmego.v1.ControlService.ChangePassword:input_type -> charmego.v1.ChangePasswordRequest
-	65, // 72: charmego.v1.ControlService.ListUsers:input_type -> charmego.v1.ListUsersRequest
-	69, // 73: charmego.v1.ControlService.Grant:input_type -> charmego.v1.GrantRequest
-	71, // 74: charmego.v1.ControlService.Revoke:input_type -> charmego.v1.RevokeRequest
-	6,  // 75: charmego.v1.AuthService.Login:output_type -> charmego.v1.LoginResponse
-	8,  // 76: charmego.v1.AuthService.Logout:output_type -> charmego.v1.LogoutResponse
-	16, // 77: charmego.v1.DefinitionService.CreateDatabase:output_type -> charmego.v1.CreateDatabaseResponse
-	18, // 78: charmego.v1.DefinitionService.DropDatabase:output_type -> charmego.v1.DropDatabaseResponse
-	20, // 79: charmego.v1.DefinitionService.ListDatabases:output_type -> charmego.v1.ListDatabasesResponse
-	22, // 80: charmego.v1.DefinitionService.CreateStore:output_type -> charmego.v1.CreateStoreResponse
-	24, // 81: charmego.v1.DefinitionService.DropStore:output_type -> charmego.v1.DropStoreResponse
-	26, // 82: charmego.v1.DefinitionService.ListStores:output_type -> charmego.v1.ListStoresResponse
-	28, // 83: charmego.v1.DefinitionService.DescribeStore:output_type -> charmego.v1.DescribeStoreResponse
-	31, // 84: charmego.v1.DataService.Insert:output_type -> charmego.v1.InsertResponse
-	33, // 85: charmego.v1.DataService.Upsert:output_type -> charmego.v1.UpsertResponse
-	35, // 86: charmego.v1.DataService.Update:output_type -> charmego.v1.UpdateResponse
-	37, // 87: charmego.v1.DataService.Delete:output_type -> charmego.v1.DeleteResponse
-	39, // 88: charmego.v1.QueryService.Get:output_type -> charmego.v1.GetResponse
-	41, // 89: charmego.v1.QueryService.Search:output_type -> charmego.v1.SearchResponse
-	44, // 90: charmego.v1.QueryService.Count:output_type -> charmego.v1.CountResponse
-	46, // 91: charmego.v1.QueryService.ShortestPath:output_type -> charmego.v1.ShortestPathResponse
-	48, // 92: charmego.v1.QueryService.BreadthFirst:output_type -> charmego.v1.BreadthFirstResponse
-	50, // 93: charmego.v1.QueryService.PageRank:output_type -> charmego.v1.PageRankResponse
-	52, // 94: charmego.v1.QueryService.TopByDegree:output_type -> charmego.v1.TopByDegreeResponse
-	55, // 95: charmego.v1.QueryService.ConnectedComponents:output_type -> charmego.v1.ConnectedComponentsResponse
-	58, // 96: charmego.v1.QueryService.CountBy:output_type -> charmego.v1.CountByResponse
-	60, // 97: charmego.v1.ControlService.CreateUser:output_type -> charmego.v1.CreateUserResponse
-	62, // 98: charmego.v1.ControlService.DropUser:output_type -> charmego.v1.DropUserResponse
-	64, // 99: charmego.v1.ControlService.ChangePassword:output_type -> charmego.v1.ChangePasswordResponse
-	66, // 100: charmego.v1.ControlService.ListUsers:output_type -> charmego.v1.ListUsersResponse
-	70, // 101: charmego.v1.ControlService.Grant:output_type -> charmego.v1.GrantResponse
-	72, // 102: charmego.v1.ControlService.Revoke:output_type -> charmego.v1.RevokeResponse
-	75, // [75:103] is the sub-list for method output_type
-	47, // [47:75] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	9,  // 24: charmego.v1.BatchRequest.store:type_name -> charmego.v1.StoreRef
+	40, // 25: charmego.v1.BatchRequest.operations:type_name -> charmego.v1.Operation
+	11, // 26: charmego.v1.Operation.insert:type_name -> charmego.v1.Record
+	11, // 27: charmego.v1.Operation.upsert:type_name -> charmego.v1.Record
+	11, // 28: charmego.v1.Operation.update:type_name -> charmego.v1.Record
+	41, // 29: charmego.v1.Operation.check:type_name -> charmego.v1.Check
+	79, // 30: charmego.v1.Check.metadata:type_name -> charmego.v1.Check.MetadataEntry
+	9,  // 31: charmego.v1.GetRequest.store:type_name -> charmego.v1.StoreRef
+	11, // 32: charmego.v1.GetResponse.record:type_name -> charmego.v1.Record
+	9,  // 33: charmego.v1.SearchRequest.store:type_name -> charmego.v1.StoreRef
+	46, // 34: charmego.v1.SearchResponse.hits:type_name -> charmego.v1.Hit
+	11, // 35: charmego.v1.Hit.record:type_name -> charmego.v1.Record
+	9,  // 36: charmego.v1.CountRequest.store:type_name -> charmego.v1.StoreRef
+	9,  // 37: charmego.v1.ShortestPathRequest.store:type_name -> charmego.v1.StoreRef
+	9,  // 38: charmego.v1.BreadthFirstRequest.store:type_name -> charmego.v1.StoreRef
+	80, // 39: charmego.v1.BreadthFirstResponse.depths:type_name -> charmego.v1.BreadthFirstResponse.DepthsEntry
+	9,  // 40: charmego.v1.PageRankRequest.store:type_name -> charmego.v1.StoreRef
+	57, // 41: charmego.v1.PageRankResponse.scores:type_name -> charmego.v1.Score
+	9,  // 42: charmego.v1.TopByDegreeRequest.store:type_name -> charmego.v1.StoreRef
+	3,  // 43: charmego.v1.TopByDegreeRequest.direction:type_name -> charmego.v1.Direction
+	57, // 44: charmego.v1.TopByDegreeResponse.scores:type_name -> charmego.v1.Score
+	9,  // 45: charmego.v1.ConnectedComponentsRequest.store:type_name -> charmego.v1.StoreRef
+	60, // 46: charmego.v1.ConnectedComponentsResponse.components:type_name -> charmego.v1.Component
+	9,  // 47: charmego.v1.CountByRequest.store:type_name -> charmego.v1.StoreRef
+	81, // 48: charmego.v1.CountByResponse.counts:type_name -> charmego.v1.CountByResponse.CountsEntry
+	71, // 49: charmego.v1.ListUsersResponse.users:type_name -> charmego.v1.User
+	72, // 50: charmego.v1.User.grants:type_name -> charmego.v1.Grant
+	4,  // 51: charmego.v1.Grant.privilege:type_name -> charmego.v1.Privilege
+	72, // 52: charmego.v1.GrantRequest.grant:type_name -> charmego.v1.Grant
+	12, // 53: charmego.v1.Schema.FieldsEntry.value:type_name -> charmego.v1.Field
+	5,  // 54: charmego.v1.AuthService.Login:input_type -> charmego.v1.LoginRequest
+	7,  // 55: charmego.v1.AuthService.Logout:input_type -> charmego.v1.LogoutRequest
+	15, // 56: charmego.v1.DefinitionService.CreateDatabase:input_type -> charmego.v1.CreateDatabaseRequest
+	17, // 57: charmego.v1.DefinitionService.DropDatabase:input_type -> charmego.v1.DropDatabaseRequest
+	19, // 58: charmego.v1.DefinitionService.ListDatabases:input_type -> charmego.v1.ListDatabasesRequest
+	21, // 59: charmego.v1.DefinitionService.CreateStore:input_type -> charmego.v1.CreateStoreRequest
+	23, // 60: charmego.v1.DefinitionService.DropStore:input_type -> charmego.v1.DropStoreRequest
+	25, // 61: charmego.v1.DefinitionService.ListStores:input_type -> charmego.v1.ListStoresRequest
+	27, // 62: charmego.v1.DefinitionService.DescribeStore:input_type -> charmego.v1.DescribeStoreRequest
+	30, // 63: charmego.v1.DataService.Insert:input_type -> charmego.v1.InsertRequest
+	32, // 64: charmego.v1.DataService.Upsert:input_type -> charmego.v1.UpsertRequest
+	34, // 65: charmego.v1.DataService.Update:input_type -> charmego.v1.UpdateRequest
+	36, // 66: charmego.v1.DataService.Delete:input_type -> charmego.v1.DeleteRequest
+	38, // 67: charmego.v1.DataService.Batch:input_type -> charmego.v1.BatchRequest
+	42, // 68: charmego.v1.QueryService.Get:input_type -> charmego.v1.GetRequest
+	44, // 69: charmego.v1.QueryService.Search:input_type -> charmego.v1.SearchRequest
+	47, // 70: charmego.v1.QueryService.Count:input_type -> charmego.v1.CountRequest
+	49, // 71: charmego.v1.QueryService.ShortestPath:input_type -> charmego.v1.ShortestPathRequest
+	51, // 72: charmego.v1.QueryService.BreadthFirst:input_type -> charmego.v1.BreadthFirstRequest
+	53, // 73: charmego.v1.QueryService.PageRank:input_type -> charmego.v1.PageRankRequest
+	55, // 74: charmego.v1.QueryService.TopByDegree:input_type -> charmego.v1.TopByDegreeRequest
+	58, // 75: charmego.v1.QueryService.ConnectedComponents:input_type -> charmego.v1.ConnectedComponentsRequest
+	61, // 76: charmego.v1.QueryService.CountBy:input_type -> charmego.v1.CountByRequest
+	63, // 77: charmego.v1.ControlService.CreateUser:input_type -> charmego.v1.CreateUserRequest
+	65, // 78: charmego.v1.ControlService.DropUser:input_type -> charmego.v1.DropUserRequest
+	67, // 79: charmego.v1.ControlService.ChangePassword:input_type -> charmego.v1.ChangePasswordRequest
+	69, // 80: charmego.v1.ControlService.ListUsers:input_type -> charmego.v1.ListUsersRequest
+	73, // 81: charmego.v1.ControlService.Grant:input_type -> charmego.v1.GrantRequest
+	75, // 82: charmego.v1.ControlService.Revoke:input_type -> charmego.v1.RevokeRequest
+	6,  // 83: charmego.v1.AuthService.Login:output_type -> charmego.v1.LoginResponse
+	8,  // 84: charmego.v1.AuthService.Logout:output_type -> charmego.v1.LogoutResponse
+	16, // 85: charmego.v1.DefinitionService.CreateDatabase:output_type -> charmego.v1.CreateDatabaseResponse
+	18, // 86: charmego.v1.DefinitionService.DropDatabase:output_type -> charmego.v1.DropDatabaseResponse
+	20, // 87: charmego.v1.DefinitionService.ListDatabases:output_type -> charmego.v1.ListDatabasesResponse
+	22, // 88: charmego.v1.DefinitionService.CreateStore:output_type -> charmego.v1.CreateStoreResponse
+	24, // 89: charmego.v1.DefinitionService.DropStore:output_type -> charmego.v1.DropStoreResponse
+	26, // 90: charmego.v1.DefinitionService.ListStores:output_type -> charmego.v1.ListStoresResponse
+	28, // 91: charmego.v1.DefinitionService.DescribeStore:output_type -> charmego.v1.DescribeStoreResponse
+	31, // 92: charmego.v1.DataService.Insert:output_type -> charmego.v1.InsertResponse
+	33, // 93: charmego.v1.DataService.Upsert:output_type -> charmego.v1.UpsertResponse
+	35, // 94: charmego.v1.DataService.Update:output_type -> charmego.v1.UpdateResponse
+	37, // 95: charmego.v1.DataService.Delete:output_type -> charmego.v1.DeleteResponse
+	39, // 96: charmego.v1.DataService.Batch:output_type -> charmego.v1.BatchResponse
+	43, // 97: charmego.v1.QueryService.Get:output_type -> charmego.v1.GetResponse
+	45, // 98: charmego.v1.QueryService.Search:output_type -> charmego.v1.SearchResponse
+	48, // 99: charmego.v1.QueryService.Count:output_type -> charmego.v1.CountResponse
+	50, // 100: charmego.v1.QueryService.ShortestPath:output_type -> charmego.v1.ShortestPathResponse
+	52, // 101: charmego.v1.QueryService.BreadthFirst:output_type -> charmego.v1.BreadthFirstResponse
+	54, // 102: charmego.v1.QueryService.PageRank:output_type -> charmego.v1.PageRankResponse
+	56, // 103: charmego.v1.QueryService.TopByDegree:output_type -> charmego.v1.TopByDegreeResponse
+	59, // 104: charmego.v1.QueryService.ConnectedComponents:output_type -> charmego.v1.ConnectedComponentsResponse
+	62, // 105: charmego.v1.QueryService.CountBy:output_type -> charmego.v1.CountByResponse
+	64, // 106: charmego.v1.ControlService.CreateUser:output_type -> charmego.v1.CreateUserResponse
+	66, // 107: charmego.v1.ControlService.DropUser:output_type -> charmego.v1.DropUserResponse
+	68, // 108: charmego.v1.ControlService.ChangePassword:output_type -> charmego.v1.ChangePasswordResponse
+	70, // 109: charmego.v1.ControlService.ListUsers:output_type -> charmego.v1.ListUsersResponse
+	74, // 110: charmego.v1.ControlService.Grant:output_type -> charmego.v1.GrantResponse
+	76, // 111: charmego.v1.ControlService.Revoke:output_type -> charmego.v1.RevokeResponse
+	83, // [83:112] is the sub-list for method output_type
+	54, // [54:83] is the sub-list for method input_type
+	54, // [54:54] is the sub-list for extension type_name
+	54, // [54:54] is the sub-list for extension extendee
+	0,  // [0:54] is the sub-list for field type_name
 }
 
 func init() { file_charmego_v1_charmego_proto_init() }
@@ -4160,13 +4489,20 @@ func file_charmego_v1_charmego_proto_init() {
 		return
 	}
 	file_charmego_v1_charmego_proto_msgTypes[8].OneofWrappers = []any{}
+	file_charmego_v1_charmego_proto_msgTypes[35].OneofWrappers = []any{
+		(*Operation_Insert)(nil),
+		(*Operation_Upsert)(nil),
+		(*Operation_Update)(nil),
+		(*Operation_Delete)(nil),
+		(*Operation_Check)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_charmego_v1_charmego_proto_rawDesc), len(file_charmego_v1_charmego_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   72,
+			NumMessages:   77,
 			NumExtensions: 0,
 			NumServices:   5,
 		},

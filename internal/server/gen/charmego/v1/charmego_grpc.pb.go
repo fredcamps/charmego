@@ -13,8 +13,8 @@
 //     [a-z0-9_-] and start with a lowercase letter.
 //   - Errors map to status codes: missing object NOT_FOUND, duplicate
 //     ALREADY_EXISTS, invalid input INVALID_ARGUMENT, operation the store's
-//     engine does not support FAILED_PRECONDITION, server shutting down
-//     UNAVAILABLE.
+//     engine does not support FAILED_PRECONDITION, failed batch check
+//     ABORTED, server shutting down UNAVAILABLE.
 //
 // Statement classes, one service each:
 //   - DefinitionService (DDL): databases and stores.
@@ -539,6 +539,7 @@ const (
 	DataService_Upsert_FullMethodName = "/charmego.v1.DataService/Upsert"
 	DataService_Update_FullMethodName = "/charmego.v1.DataService/Update"
 	DataService_Delete_FullMethodName = "/charmego.v1.DataService/Delete"
+	DataService_Batch_FullMethodName  = "/charmego.v1.DataService/Batch"
 )
 
 // DataServiceClient is the client API for DataService service.
@@ -556,6 +557,13 @@ type DataServiceClient interface {
 	Update(ctx context.Context, in *UpdateRequest, opts ...grpc.CallOption) (*UpdateResponse, error)
 	// NOT_FOUND if the record is missing.
 	Delete(ctx context.Context, in *DeleteRequest, opts ...grpc.CallOption) (*DeleteResponse, error)
+	// Runs 1-1000 operations atomically: all are applied or none. Each
+	// operation sees the effects of the ones before it. A check that does not
+	// hold fails the batch with ABORTED, which gives compare-and-set: read a
+	// record, then send [check(id, its metadata), update]; on ABORTED, read
+	// again and retry. Other errors are those of the single RPCs; their
+	// message names the failing operation's index.
+	Batch(ctx context.Context, in *BatchRequest, opts ...grpc.CallOption) (*BatchResponse, error)
 }
 
 type dataServiceClient struct {
@@ -606,6 +614,16 @@ func (c *dataServiceClient) Delete(ctx context.Context, in *DeleteRequest, opts 
 	return out, nil
 }
 
+func (c *dataServiceClient) Batch(ctx context.Context, in *BatchRequest, opts ...grpc.CallOption) (*BatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BatchResponse)
+	err := c.cc.Invoke(ctx, DataService_Batch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DataServiceServer is the server API for DataService service.
 // All implementations must embed UnimplementedDataServiceServer
 // for forward compatibility.
@@ -621,6 +639,13 @@ type DataServiceServer interface {
 	Update(context.Context, *UpdateRequest) (*UpdateResponse, error)
 	// NOT_FOUND if the record is missing.
 	Delete(context.Context, *DeleteRequest) (*DeleteResponse, error)
+	// Runs 1-1000 operations atomically: all are applied or none. Each
+	// operation sees the effects of the ones before it. A check that does not
+	// hold fails the batch with ABORTED, which gives compare-and-set: read a
+	// record, then send [check(id, its metadata), update]; on ABORTED, read
+	// again and retry. Other errors are those of the single RPCs; their
+	// message names the failing operation's index.
+	Batch(context.Context, *BatchRequest) (*BatchResponse, error)
 	mustEmbedUnimplementedDataServiceServer()
 }
 
@@ -642,6 +667,9 @@ func (UnimplementedDataServiceServer) Update(context.Context, *UpdateRequest) (*
 }
 func (UnimplementedDataServiceServer) Delete(context.Context, *DeleteRequest) (*DeleteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Delete not implemented")
+}
+func (UnimplementedDataServiceServer) Batch(context.Context, *BatchRequest) (*BatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Batch not implemented")
 }
 func (UnimplementedDataServiceServer) mustEmbedUnimplementedDataServiceServer() {}
 func (UnimplementedDataServiceServer) testEmbeddedByValue()                     {}
@@ -736,6 +764,24 @@ func _DataService_Delete_Handler(srv interface{}, ctx context.Context, dec func(
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DataService_Batch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(BatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DataServiceServer).Batch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DataService_Batch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DataServiceServer).Batch(ctx, req.(*BatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DataService_ServiceDesc is the grpc.ServiceDesc for DataService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -758,6 +804,10 @@ var DataService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Delete",
 			Handler:    _DataService_Delete_Handler,
+		},
+		{
+			MethodName: "Batch",
+			Handler:    _DataService_Batch_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
