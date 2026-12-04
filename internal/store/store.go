@@ -49,8 +49,9 @@ const (
 )
 
 var (
-	// ErrNotFound is matched by errors for a missing record.
-	ErrNotFound = errors.New("store: record not found")
+	// ErrNotFound is matched by errors for a missing record, store or
+	// database.
+	ErrNotFound = errors.New("store: not found")
 	// ErrExists is matched by errors for inserting an existing record.
 	ErrExists = errors.New("store: record already exists")
 	// ErrInvalid is matched by errors for an invalid record, query, ID or
@@ -116,6 +117,11 @@ type Hit struct {
 //   - Get returns a copy of a record, or fails with [ErrNotFound].
 //   - Search returns hits for q, best first; no match is an empty result,
 //     not an error.
+//   - Apply runs a batch of operations atomically: all of them or none.
+//     Operations see the effects of the ones before them; an [OpCheck]
+//     that does not hold fails the batch with [ErrConflict], which gives
+//     compare-and-set for read-modify-write. Errors name the failing
+//     operation's index.
 //   - Each write is atomic: on error the store is unchanged.
 //
 // Concurrency: implementations are safe for concurrent use.
@@ -125,6 +131,7 @@ type Store interface {
 	Upsert(rec Record) error
 	Update(rec Record) error
 	Delete(id string) error
+	Apply(ops []Op) error
 	Get(id string) (Record, error)
 	Search(q Query) ([]Hit, error)
 	Len() int
