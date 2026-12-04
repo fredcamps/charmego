@@ -41,7 +41,7 @@ func increment(t *testing.T, c *client, ctx context.Context, ref *pb.StoreRef, i
 			return conflicts
 		}
 		n, _ := strconv.Atoi(cur.GetRecord().GetMetadata()["n"])
-		next := &pb.Record{Id: id, Vector: vec, Directed: true, Metadata: map[string]string{"n": strconv.Itoa(n + 1)}}
+		next := &pb.Record{Id: id, Vector: vec, Directed: vec == nil, Metadata: map[string]string{"n": strconv.Itoa(n + 1)}}
 		_, err = c.dml.Batch(ctx, &pb.BatchRequest{Store: ref, Operations: []*pb.Operation{
 			{Op: &pb.Operation_Check{Check: &pb.Check{Id: id, Exists: true, MatchMetadata: true, Metadata: cur.GetRecord().GetMetadata()}}},
 			{Op: &pb.Operation_Update{Update: next}},
