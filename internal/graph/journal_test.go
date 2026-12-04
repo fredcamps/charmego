@@ -12,7 +12,7 @@ import (
 // simulateRestart destroys every node of g so their keys are free again, as
 // if the process had restarted, without journaling anything.
 func simulateRestart[T any](g *Graph[T]) {
-	for _, n := range g.Nodes {
+	for _, n := range g.Nodes() {
 		n.destroy()
 	}
 }
@@ -35,14 +35,14 @@ func TestFileJournal_roundTrip(t *testing.T) {
 
 	f := newMixedFixture(t, WithJournal[city](journal))
 	err = f.g.Transaction(func(tx *Tx[city]) error {
-		n, err := tx.Add(uk(t, "n"), city{"Évora", 53}, true, rel(f.u1, -9.75), rel(f.d, 0.1))
+		n, err := tx.Add("n", city{"Évora", 53}, true, rel(f.u1, -9.75), rel(f.d, 0.1))
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Update(f.u3.Key, city{"Braga", 194}, false, rel(n, 1)); err != nil {
+		if _, err := tx.Update(f.u3.Key(), city{"Braga", 194}, false, rel(n, 1)); err != nil {
 			return err
 		}
-		return tx.Remove(f.u2.Key)
+		return tx.Remove(f.u2.Key())
 	})
 	if err != nil {
 		t.Fatalf("Transaction: %v", err)
@@ -70,7 +70,7 @@ func TestFileJournal_roundTrip(t *testing.T) {
 		t.Fatalf("replay re-journaled operations: %d lines, want %d", got, records)
 	}
 
-	if _, err := g.Add(uk(t, "after"), city{}, false); err != nil {
+	if _, err := g.Add("after", city{}, false); err != nil {
 		t.Fatalf("Add after replay: %v", err)
 	}
 	if got := len(readLines(t, path)); got != records+1 {
@@ -80,8 +80,8 @@ func TestFileJournal_roundTrip(t *testing.T) {
 
 func TestOpenFileJournal_truncatesIncompleteRecord(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "graph.wal")
-	complete := `[{"kind":"add","key":"` + uk(t, "a") + `","metadata":{"Name":"A","Population":1}}]` + "\n"
-	torn := `[{"kind":"add","key":"` + uk(t, "b")
+	complete := `[{"kind":"add","key":"` + "a" + `","metadata":{"Name":"A","Population":1}}]` + "\n"
+	torn := `[{"kind":"add","key":"` + "b"
 	if err := os.WriteFile(path, []byte(complete+torn), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -93,8 +93,8 @@ func TestOpenFileJournal_truncatesIncompleteRecord(t *testing.T) {
 		t.Fatalf("Replay with torn tail: %v", err)
 	}
 	file.Close()
-	if len(g.Nodes) != 1 || g.Nodes[0].Key != uk(t, "a") {
-		t.Fatalf("replayed %d nodes, want only a", len(g.Nodes))
+	if len(g.Nodes()) != 1 || g.Nodes()[0].Key() != "a" {
+		t.Fatalf("replayed %d nodes, want only a", len(g.Nodes()))
 	}
 	simulateRestart(g)
 
@@ -108,7 +108,7 @@ func TestOpenFileJournal_truncatesIncompleteRecord(t *testing.T) {
 	if string(data) != complete {
 		t.Fatalf("journal = %q, want only the complete record", data)
 	}
-	if err := journal.Append([]Op[city]{{Kind: OpRemove, Key: uk(t, "a")}}); err != nil {
+	if err := journal.Append([]Op[city]{{Kind: OpRemove, Key: "a"}}); err != nil {
 		t.Fatalf("Append: %v", err)
 	}
 	if lines := readLines(t, path); len(lines) != 3 || lines[2] != "" {
@@ -136,19 +136,16 @@ func TestReplay_errors(t *testing.T) {
 	})
 
 	t.Run("failing record is rolled back as a whole", func(t *testing.T) {
-		record := `[{"kind":"add","key":"` + uk(t, "x") + `","metadata":{}},` +
-			`{"kind":"update","key":"` + uk(t, "missing") + `","metadata":{}}]` + "\n"
+		record := `[{"kind":"add","key":"` + "x" + `","metadata":{}},` +
+			`{"kind":"update","key":"` + "missing" + `","metadata":{}}]` + "\n"
 		g := New[city]()
 		err := Replay(strings.NewReader(record), g)
 		assertNotFoundError(t, err)
 		if !strings.Contains(err.Error(), "replay journal record 1") {
 			t.Fatalf("Replay = %v", err)
 		}
-		if len(g.Nodes) != 0 {
+		if len(g.Nodes()) != 0 {
 			t.Fatal("partially applied record was kept")
-		}
-		if _, ok := registered[city](uk(t, "x")); ok {
-			t.Fatal("key from rolled back record is registered")
 		}
 	})
 }

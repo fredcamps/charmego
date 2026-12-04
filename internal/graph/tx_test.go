@@ -18,13 +18,13 @@ type nodeShape struct {
 	Edges    map[string]float64
 }
 
-// shapeOf returns the committed shape of every node of g, in g.Nodes order.
+// shapeOf returns the committed shape of every node of g, in g.Nodes() order.
 func shapeOf[T any](g *Graph[T]) []nodeShape {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	shapes := make([]nodeShape, 0, len(g.Nodes))
-	for _, n := range g.Nodes {
+	shapes := make([]nodeShape, 0, len(g.Nodes()))
+	for _, n := range g.Nodes() {
 		if n == nil {
 			shapes = append(shapes, nodeShape{})
 			continue
@@ -32,8 +32,8 @@ func shapeOf[T any](g *Graph[T]) []nodeShape {
 		snap := n.capture()
 		edges := make(map[string]float64, len(snap.relations))
 		for _, r := range snap.relations {
-			if r.target != nil {
-				edges[r.target.key()] = r.weight
+			if r.Target != nil {
+				edges[r.Target.Key()] = r.Weight
 			}
 		}
 		shapes = append(shapes, nodeShape{Key: snap.key, Directed: snap.directed, Metadata: snap.metadata, Edges: edges})
@@ -96,11 +96,11 @@ func newMixedFixture(t *testing.T, opts ...Option[city]) mixedFixture {
 		}
 		return n
 	}
-	u1 := must(g.Add(uk(t, "u1"), city{"Lisbon", 545}, false))
-	u2 := must(g.Add(uk(t, "u2"), city{"Porto", 231}, false, rel(u1, 7)))
-	d := must(g.Add(uk(t, "d"), city{"Faro", 64}, true, rel(u1, -3)))
-	must(g.Update(u2.Key, city{"Porto", 231}, false, rel(u1, 7), rel(d, 11)))
-	u3 := must(g.Add(uk(t, "u3"), city{"Braga", 193}, false, rel(u1, DEFAULT_WEIGHT)))
+	u1 := must(g.Add("u1", city{"Lisbon", 545}, false))
+	u2 := must(g.Add("u2", city{"Porto", 231}, false, rel(u1, 7)))
+	d := must(g.Add("d", city{"Faro", 64}, true, rel(u1, -3)))
+	must(g.Update(u2.Key(), city{"Porto", 231}, false, rel(u1, 7), rel(d, 11)))
+	u3 := must(g.Add("u3", city{"Braga", 193}, false, rel(u1, DEFAULT_WEIGHT)))
 	return mixedFixture{g: g, u1: u1, u2: u2, u3: u3, d: d}
 }
 
@@ -131,15 +131,15 @@ func TestGraph_Begin(t *testing.T) {
 func TestTx_Commit(t *testing.T) {
 	g := New[city]()
 	tx, _ := g.Begin()
-	a, err := tx.Add(uk(t, "a"), city{"A", 1}, false)
+	a, err := tx.Add("a", city{"A", 1}, false)
 	if err != nil {
 		t.Fatalf("Add a: %v", err)
 	}
-	b, err := tx.Add(uk(t, "b"), city{"B", 2}, true, rel(a, 4))
+	b, err := tx.Add("b", city{"B", 2}, true, rel(a, 4))
 	if err != nil {
 		t.Fatalf("Add b: %v", err)
 	}
-	if _, err := tx.Update(a.Key, city{"A2", 1}, false, rel(b, 2)); err != nil {
+	if _, err := tx.Update(a.Key(), city{"A2", 1}, false, rel(b, 2)); err != nil {
 		t.Fatalf("Update a: %v", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -147,7 +147,7 @@ func TestTx_Commit(t *testing.T) {
 	}
 
 	assertUnlocked(t, g)
-	if got, err := g.FindByKey(a.Key); err != nil || got != a || a.metadata.Name != "A2" {
+	if got, err := g.FindByKey(a.Key()); err != nil || got != a || a.metadata.Name != "A2" {
 		t.Fatalf("committed a not visible: %v, %v", got, err)
 	}
 	assertEdge(t, a, b, 2) // b is directed: no mirror b -> a with weight 2
@@ -167,55 +167,55 @@ func TestTx_Rollback(t *testing.T) {
 		run  func(t *testing.T, tx *Tx[city], f mixedFixture)
 	}{
 		{"add undirected node linked to undirected and directed nodes", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			if _, err := tx.Add(uk(t, "n"), city{"New", 1}, false, rel(f.u1, 9), rel(f.d, -4)); err != nil {
+			if _, err := tx.Add("n", city{"New", 1}, false, rel(f.u1, 9), rel(f.d, -4)); err != nil {
 				t.Fatalf("Add: %v", err)
 			}
 		}},
 		{"add directed node", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			if _, err := tx.Add(uk(t, "n"), city{"New", 1}, true, rel(f.u2, 100)); err != nil {
+			if _, err := tx.Add("n", city{"New", 1}, true, rel(f.u2, 100)); err != nil {
 				t.Fatalf("Add: %v", err)
 			}
 		}},
 		{"update undirected to directed with new weights", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			if _, err := tx.Update(f.u1.Key, city{"Changed", 0}, true, rel(f.u3, 50)); err != nil {
+			if _, err := tx.Update(f.u1.Key(), city{"Changed", 0}, true, rel(f.u3, 50)); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
 		}},
 		{"update directed to undirected", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			if _, err := tx.Update(f.d.Key, city{"Changed", 0}, false, rel(f.u1, 1), rel(f.u2, 2)); err != nil {
+			if _, err := tx.Update(f.d.Key(), city{"Changed", 0}, false, rel(f.u1, 1), rel(f.u2, 2)); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
 		}},
 		{"update clearing relations", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			if _, err := tx.Update(f.u2.Key, city{}, false); err != nil {
+			if _, err := tx.Update(f.u2.Key(), city{}, false); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
 		}},
 		{"remove hub with incoming directed edge", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			if err := tx.Remove(f.u1.Key); err != nil {
+			if err := tx.Remove(f.u1.Key()); err != nil {
 				t.Fatalf("Remove: %v", err)
 			}
 		}},
 		{"remove directed node", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			if err := tx.Remove(f.d.Key); err != nil {
+			if err := tx.Remove(f.d.Key()); err != nil {
 				t.Fatalf("Remove: %v", err)
 			}
 		}},
 		{"many operations", func(t *testing.T, tx *Tx[city], f mixedFixture) {
-			n, err := tx.Add(uk(t, "n"), city{"New", 1}, false, rel(f.u1, 9))
+			n, err := tx.Add("n", city{"New", 1}, false, rel(f.u1, 9))
 			if err != nil {
 				t.Fatalf("Add: %v", err)
 			}
-			if _, err := tx.Update(f.u3.Key, city{}, true, rel(n, 3), rel(f.d, 8)); err != nil {
+			if _, err := tx.Update(f.u3.Key(), city{}, true, rel(n, 3), rel(f.d, 8)); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
-			if err := tx.Remove(f.u1.Key); err != nil {
+			if err := tx.Remove(f.u1.Key()); err != nil {
 				t.Fatalf("Remove u1: %v", err)
 			}
-			if err := tx.Remove(n.Key); err != nil {
+			if err := tx.Remove(n.Key()); err != nil {
 				t.Fatalf("Remove n: %v", err)
 			}
-			if _, err := tx.Add(n.Key, city{"Again", 2}, true, rel(f.u2, 5)); err != nil {
+			if _, err := tx.Add(n.Key(), city{"Again", 2}, true, rel(f.u2, 5)); err != nil {
 				t.Fatalf("re-Add n: %v", err)
 			}
 		}},
@@ -225,8 +225,8 @@ func TestTx_Rollback(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newMixedFixture(t)
 			before := shapeOf(f.g)
-			beforeNodes := append([]*GraphNode[city](nil), f.g.Nodes...)
-			u1Relations := append([]*Relation[city](nil), f.u1.Relations...)
+			beforeNodes := append([]*GraphNode[city](nil), f.g.Nodes()...)
+			u1Relations := append([]*relation[city](nil), f.u1.relations...)
 
 			tx, _ := f.g.Begin()
 			tt.run(t, tx, f)
@@ -236,21 +236,17 @@ func TestTx_Rollback(t *testing.T) {
 
 			assertUnlocked(t, f.g)
 			assertShape(t, f.g, before)
-			if !reflect.DeepEqual(f.g.Nodes, beforeNodes) {
+			checkInbound(t, f.g.Nodes())
+			if !reflect.DeepEqual(f.g.Nodes(), beforeNodes) {
 				t.Fatal("node identities changed after rollback")
 			}
-			if !reflect.DeepEqual(f.u1.Relations, u1Relations) {
+			if !reflect.DeepEqual(f.u1.relations, u1Relations) {
 				t.Fatal("relation identities changed after rollback")
 			}
-			for _, n := range beforeNodes {
-				if v, ok := registered[city](n.Key); !ok || v != n {
-					t.Fatalf("registry entry for %s not restored", n.Key)
-				}
+			if _, err := f.g.FindByKey("n"); err == nil {
+				t.Fatal("node added in rolled back transaction is still in the graph")
 			}
-			if _, ok := registered[city](uk(t, "n")); ok {
-				t.Fatal("key added in rolled back transaction is still registered")
-			}
-			if _, err := f.g.Add(uk(t, "n"), city{}, false); err != nil {
+			if _, err := f.g.Add("n", city{}, false); err != nil {
 				t.Fatalf("key of rolled back Add should be free: %v", err)
 			}
 		})
@@ -261,17 +257,17 @@ func TestTx_failedOperationKeepsTransactionUsable(t *testing.T) {
 	f := newMixedFixture(t)
 	tx, _ := f.g.Begin()
 
-	_, err := tx.Add(f.u1.Key, city{}, false)
+	_, err := tx.Add(f.u1.Key(), city{}, false)
 	assertIntegrityError(t, err)
-	_, err = tx.Add(uk(t, "x"), city{}, false, rel(f.u1, "bad"))
+	_, err = tx.Add("x", city{}, false, rel(f.u1, "bad"))
 	assertIntegrityError(t, err)
-	_, err = tx.Update(uk(t, "missing"), city{}, false)
+	_, err = tx.Update("missing", city{}, false)
 	assertNotFoundError(t, err)
-	_, err = tx.Update(f.u1.Key, city{}, false, rel(f.u1, math.NaN()))
+	_, err = tx.Update(f.u1.Key(), city{}, false, rel(f.u1, math.NaN()))
 	assertIntegrityError(t, err)
-	assertNotFoundError(t, tx.Remove(uk(t, "missing")))
+	assertNotFoundError(t, tx.Remove("missing"))
 
-	n, err := tx.Add(uk(t, "n"), city{"Ok", 1}, false, rel(f.u1, 2))
+	n, err := tx.Add("n", city{"Ok", 1}, false, rel(f.u1, 2))
 	if err != nil {
 		t.Fatalf("Add after failures: %v", err)
 	}
@@ -317,16 +313,16 @@ func TestTx_endedTransaction(t *testing.T) {
 func TestTx_reads(t *testing.T) {
 	f := newMixedFixture(t)
 	tx, _ := f.g.Begin()
-	n, _ := tx.Add(uk(t, "n"), city{"Coimbra", 140}, true, rel(f.u1, 1))
+	n, _ := tx.Add("n", city{"Coimbra", 140}, true, rel(f.u1, 1))
 
-	if got, err := tx.FindByKey(n.Key); err != nil || got != n {
+	if got, err := tx.FindByKey(n.Key()); err != nil || got != n {
 		t.Fatalf("tx.FindByKey own write = %v, %v", got, err)
 	}
 	got, err := tx.FindByMetaData("coimbra")
 	if err != nil || len(got) != 1 || got[0] != n {
 		t.Fatalf("tx.FindByMetaData own write = %v, %v", got, err)
 	}
-	_, err = tx.FindByKey(uk(t, "missing"))
+	_, err = tx.FindByKey("missing")
 	assertNotFoundError(t, err)
 	_, err = tx.FindByMetaData("madrid")
 	assertNotFoundError(t, err)
@@ -336,7 +332,7 @@ func TestTx_reads(t *testing.T) {
 	}
 	_ = tx.Rollback()
 
-	_, err = f.g.FindByKey(n.Key)
+	_, err = f.g.FindByKey(n.Key())
 	assertNotFoundError(t, err)
 }
 
@@ -351,18 +347,18 @@ func TestGraph_Transaction(t *testing.T) {
 	t.Run("commits on success", func(t *testing.T) {
 		g := New[city]()
 		err := g.Transaction(func(tx *Tx[city]) error {
-			a, err := tx.Add(uk(t, "a"), city{}, false)
+			a, err := tx.Add("a", city{}, false)
 			if err != nil {
 				return err
 			}
-			_, err = tx.Add(uk(t, "b"), city{}, false, rel(a, 3))
+			_, err = tx.Add("b", city{}, false, rel(a, 3))
 			return err
 		})
 		if err != nil {
 			t.Fatalf("Transaction: %v", err)
 		}
-		if len(g.Nodes) != 2 {
-			t.Fatalf("graph has %d nodes, want 2", len(g.Nodes))
+		if len(g.Nodes()) != 2 {
+			t.Fatalf("graph has %d nodes, want 2", len(g.Nodes()))
 		}
 		assertUnlocked(t, g)
 	})
@@ -372,10 +368,10 @@ func TestGraph_Transaction(t *testing.T) {
 		before := shapeOf(f.g)
 		abort := errors.New("abort")
 		err := f.g.Transaction(func(tx *Tx[city]) error {
-			if err := tx.Remove(f.u1.Key); err != nil {
+			if err := tx.Remove(f.u1.Key()); err != nil {
 				return err
 			}
-			if _, err := tx.Add(uk(t, "n"), city{}, false, rel(f.u2, 1)); err != nil {
+			if _, err := tx.Add("n", city{}, false, rel(f.u2, 1)); err != nil {
 				return err
 			}
 			return abort
@@ -397,7 +393,7 @@ func TestGraph_Transaction(t *testing.T) {
 				}
 			}()
 			_ = f.g.Transaction(func(tx *Tx[city]) error {
-				_ = tx.Remove(f.d.Key)
+				_ = tx.Remove(f.d.Key())
 				panic("boom")
 			})
 		}()
@@ -430,15 +426,15 @@ func TestTx_commitJournal(t *testing.T) {
 	fixtureRecords := len(journal.records)
 
 	err := f.g.Transaction(func(tx *Tx[city]) error {
-		n, err := tx.Add(uk(t, "n"), city{"N", 1}, true, rel(f.u1, 5), rel(f.d, -2))
+		n, err := tx.Add("n", city{"N", 1}, true, rel(f.u1, 5), rel(f.d, -2))
 		if err != nil {
 			return err
 		}
-		_, _ = tx.Add(n.Key, city{}, false) // failed operations are not journaled
-		if _, err := tx.Update(f.u2.Key, city{"P", 2}, false); err != nil {
+		_, _ = tx.Add(n.Key(), city{}, false) // failed operations are not journaled
+		if _, err := tx.Update(f.u2.Key(), city{"P", 2}, false); err != nil {
 			return err
 		}
-		return tx.Remove(f.u3.Key)
+		return tx.Remove(f.u3.Key())
 	})
 	if err != nil {
 		t.Fatalf("Transaction: %v", err)
@@ -448,10 +444,10 @@ func TestTx_commitJournal(t *testing.T) {
 		t.Fatalf("journal has %d records, want %d", len(journal.records), fixtureRecords+1)
 	}
 	want := []Op[city]{
-		{Kind: OpAdd, Key: uk(t, "n"), Metadata: city{"N", 1}, Directed: true,
-			Relations: []EdgeSpec{{Key: f.u1.Key, Weight: 5}, {Key: f.d.Key, Weight: -2}}},
-		{Kind: OpUpdate, Key: f.u2.Key, Metadata: city{"P", 2}},
-		{Kind: OpRemove, Key: f.u3.Key},
+		{Kind: OpAdd, Key: "n", Metadata: city{"N", 1}, Directed: true,
+			Relations: []EdgeSpec{{Key: f.u1.Key(), Weight: 5}, {Key: f.d.Key(), Weight: -2}}},
+		{Kind: OpUpdate, Key: f.u2.Key(), Metadata: city{"P", 2}},
+		{Kind: OpRemove, Key: f.u3.Key()},
 	}
 	if got := journal.records[len(journal.records)-1]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("journal record\n got: %+v\nwant: %+v", got, want)
@@ -460,11 +456,11 @@ func TestTx_commitJournal(t *testing.T) {
 	t.Run("rolled back and empty transactions are not journaled", func(t *testing.T) {
 		count := len(journal.records)
 		_ = f.g.Transaction(func(tx *Tx[city]) error {
-			_, _ = tx.Add(uk(t, "x"), city{}, false)
+			_, _ = tx.Add("x", city{}, false)
 			return errors.New("abort")
 		})
 		_ = f.g.Transaction(func(*Tx[city]) error { return nil })
-		_ = f.g.Remove(uk(t, "missing"))
+		_ = f.g.Remove("missing")
 		if len(journal.records) != count {
 			t.Fatalf("journal grew from %d to %d records", count, len(journal.records))
 		}
@@ -478,26 +474,26 @@ func TestTx_commitJournalFailureRollsBack(t *testing.T) {
 	diskFull := errors.New("disk full")
 	journal.setFail(diskFull)
 
-	_, err := f.g.Add(uk(t, "n"), city{}, false, rel(f.u1, 1))
+	_, err := f.g.Add("n", city{}, false, rel(f.u1, 1))
 	if !errors.Is(err, diskFull) {
 		t.Fatalf("Add = %v, want disk full", err)
 	}
-	_, err = f.g.Update(f.u1.Key, city{}, true)
+	_, err = f.g.Update(f.u1.Key(), city{}, true)
 	if !errors.Is(err, diskFull) {
 		t.Fatalf("Update = %v, want disk full", err)
 	}
-	if err := f.g.Remove(f.u1.Key); !errors.Is(err, diskFull) {
+	if err := f.g.Remove(f.u1.Key()); !errors.Is(err, diskFull) {
 		t.Fatalf("Remove = %v, want disk full", err)
 	}
 
 	assertShape(t, f.g, before)
 	assertUnlocked(t, f.g)
-	if _, ok := registered[city](uk(t, "n")); ok {
-		t.Fatal("key of failed commit is still registered")
+	if _, err := f.g.FindByKey("n"); err == nil {
+		t.Fatal("node of failed commit is still in the graph")
 	}
 
 	journal.setFail(nil)
-	if err := f.g.Remove(f.u1.Key); err != nil {
+	if err := f.g.Remove(f.u1.Key()); err != nil {
 		t.Fatalf("Remove after recovery: %v", err)
 	}
 }
@@ -509,7 +505,7 @@ func TestTx_apply(t *testing.T) {
 
 	assertIntegrityError(t, tx.apply(Op[city]{Kind: "rename", Key: "x"}))
 	assertNotFoundError(t, tx.apply(Op[city]{
-		Kind: OpAdd, Key: uk(t, "x"), Relations: []EdgeSpec{{Key: uk(t, "missing")}},
+		Kind: OpAdd, Key: "x", Relations: []EdgeSpec{{Key: "missing"}},
 	}))
 }
 
@@ -524,11 +520,11 @@ func TestGraph_TransactionIsolation(t *testing.T) {
 	for i := range pairs {
 		wg.Go(func() {
 			err := g.Transaction(func(tx *Tx[int]) error {
-				a, err := tx.Add(uk(t, fmt.Sprint("a", i)), i, false)
+				a, err := tx.Add(fmt.Sprint("a", i), i, false)
 				if err != nil {
 					return err
 				}
-				if _, err := tx.Add(uk(t, fmt.Sprint("b", i)), i, false, rel(a, i)); err != nil {
+				if _, err := tx.Add(fmt.Sprint("b", i), i, false, rel(a, i)); err != nil {
 					return err
 				}
 				if i%2 == 1 {
@@ -546,20 +542,21 @@ func TestGraph_TransactionIsolation(t *testing.T) {
 				t.Errorf("reader saw %d nodes: a partial transaction leaked", len(nodes))
 			}
 			for _, n := range nodes {
-				if _, _, rels := n.state(); len(rels) != 1 {
-					t.Errorf("reader saw node %s with %d relations", n.Key, len(rels))
+				if rels := n.Relations(); len(rels) != 1 {
+					t.Errorf("reader saw node %s with %d relations", n.Key(), len(rels))
 				}
 			}
 		})
 	}
 	wg.Wait()
 
-	if len(g.Nodes) != pairs {
-		t.Fatalf("graph has %d nodes, want %d", len(g.Nodes), pairs)
+	if len(g.Nodes()) != pairs {
+		t.Fatalf("graph has %d nodes, want %d", len(g.Nodes()), pairs)
 	}
-	for _, n := range g.Nodes {
+	checkInbound(t, g.Nodes())
+	for _, n := range g.Nodes() {
 		if n.metadata%2 == 1 {
-			t.Fatalf("node %s from an aborted transaction was kept", n.Key)
+			t.Fatalf("node %s from an aborted transaction was kept", n.Key())
 		}
 	}
 }

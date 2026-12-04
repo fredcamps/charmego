@@ -16,8 +16,8 @@ var ErrTxDone = errors.New("graph transaction has already been committed or roll
 //
 // Specification:
 //   - Atomicity: Commit keeps every successful operation; Rollback, or a
-//     failed journal append during Commit, restores the graph, every touched
-//     node, relation and registry key to their state before the transaction.
+//     failed journal append during Commit, restores the graph and every
+//     touched node and relation to their state before the transaction.
 //   - Consistency: each operation validates its input before mutating. A
 //     failed operation changes nothing and the transaction stays usable.
 //   - Isolation: the transaction holds the graph's write lock from Begin until
@@ -25,6 +25,8 @@ var ErrTxDone = errors.New("graph transaction has already been committed or roll
 //     other readers only ever observe committed state.
 //   - Durability: when the graph has a journal, Commit returns only after the
 //     transaction's operations are appended to it.
+//   - Cost: each operation costs time proportional to the relations it
+//     touches, and so does its rollback; nothing scans the whole graph.
 //
 // Concurrency: a Tx may be shared between goroutines; its methods are
 // serialized. Every Tx must end with exactly one Commit or Rollback, or the
@@ -117,18 +119,19 @@ func (tx *Tx[T]) Commit() error {
 
 	if tx.journal != nil && len(tx.ops) > 0 {
 		if err := tx.journal.Append(tx.ops); err != nil {
-			tx.undo.restore(tx.graph)
+			tx.undo.restore()
 			return fmt.Errorf("graph: commit rolled back, journal append failed: %w", err)
 		}
 	}
+	tx.graph.compactIfSparse()
 	return nil
 }
 
 // Rollback ends the transaction and undoes all of its changes.
 //
 // Postconditions:
-//   - The graph, every node and relation the transaction touched, and the
-//     registry keys it used are restored to their state at Begin.
+//   - The graph and every node and relation the transaction touched are
+//     restored to their state at Begin.
 //   - The graph lock is released.
 //
 // Errors:
@@ -139,7 +142,7 @@ func (tx *Tx[T]) Rollback() error {
 	}
 	defer tx.finish()
 
-	tx.undo.restore(tx.graph)
+	tx.undo.restore()
 	return nil
 }
 
@@ -156,7 +159,7 @@ func (tx *Tx[T]) Add(key string, metadata T, directed bool, relations ...map[str
 	defer tx.mu.Unlock()
 
 	g := tx.graph
-	if existing, _ := g.findNodeByKey(key); existing != nil {
+	if g.lookup(key) != nil {
 		return nil, duplicateKeyError(key)
 	}
 	edges, err := g.parseRelationMaps(relations)
@@ -164,15 +167,11 @@ func (tx *Tx[T]) Add(key string, metadata T, directed bool, relations ...map[str
 		return nil, err
 	}
 
-	tx.undo.saveGraphNodes(g)
-	tx.undo.saveKey(key)
 	tx.undo.saveNodes(edgeTargets(edges)...)
 
-	node, err := newNode(key, metadata, directed, edges)
-	if err != nil {
-		return nil, err
-	}
-	g.Nodes = append(g.Nodes, node)
+	node := newNode(key, metadata, directed, edges)
+	tx.undo.saveCreated(node)
+	tx.undo.push(g.appendNode(node))
 	tx.record(OpAdd, key, metadata, directed, edges)
 	return node, nil
 }
@@ -191,7 +190,7 @@ func (tx *Tx[T]) Update(key string, metadata T, directed bool, relations ...map[
 	defer tx.mu.Unlock()
 
 	g := tx.graph
-	node, _ := g.findNodeByKey(key)
+	node := g.lookup(key)
 	if node == nil {
 		return nil, nodeNotFoundError(key)
 	}
@@ -200,13 +199,11 @@ func (tx *Tx[T]) Update(key string, metadata T, directed bool, relations ...map[
 		return nil, err
 	}
 
-	_, _, current := node.state()
-	tx.undo.saveKey(key)
 	tx.undo.saveNodes(node)
-	tx.undo.saveNodes(relationTargets(current)...)
+	tx.undo.saveNodes(node.targets()...)
 	tx.undo.saveNodes(edgeTargets(edges)...)
 
-	updated, err := node.update(key, metadata, directed, edges, true)
+	updated, err := node.update(metadata, directed, edges, true)
 	if err != nil {
 		return nil, err
 	}
@@ -228,20 +225,17 @@ func (tx *Tx[T]) Remove(key string) error {
 	defer tx.mu.Unlock()
 
 	g := tx.graph
-	node, index := g.findNodeByKey(key)
+	node := g.lookup(key)
 	if node == nil {
 		return nodeNotFoundError(key)
 	}
 
-	_, _, outgoing := node.state()
-	tx.undo.saveGraphNodes(g)
-	tx.undo.saveKey(key)
 	tx.undo.saveNodes(node)
-	tx.undo.saveNodes(relationTargets(outgoing)...)
-	tx.undo.saveNodes(nodesReferencing(node)...)
+	tx.undo.saveNodes(node.targets()...)
+	tx.undo.saveNodes(node.referrers()...)
 
 	node.destroy()
-	g.Nodes = slices.Delete(g.Nodes, index, index+1)
+	tx.undo.push(g.unlinkNode(node))
 	var zero T
 	tx.record(OpRemove, key, zero, false, nil)
 	return nil
@@ -258,7 +252,7 @@ func (tx *Tx[T]) FindByKey(key string) (*GraphNode[T], error) {
 		return nil, err
 	}
 	defer tx.mu.Unlock()
-	return firstMatch(tx.graph.bfsFindLocked(matchKey[T](key)), key)
+	return tx.graph.findLocked(key)
 }
 
 // FindByMetaData returns the nodes matching query as seen by the transaction,
@@ -273,7 +267,7 @@ func (tx *Tx[T]) FindByMetaData(query string) ([]*GraphNode[T], error) {
 		return nil, err
 	}
 	defer tx.mu.Unlock()
-	return allMatches(tx.graph.bfsFindLocked(matchMetadata[T](query)), query)
+	return allMatches(tx.graph.scanLocked(matchMetadata[T](query)), query)
 }
 
 // acquire locks tx for one method call.
@@ -307,13 +301,13 @@ func (tx *Tx[T]) finish() {
 
 // record appends a successful operation to the journal record of tx.
 // Operations are only recorded when tx commits to a journal.
-func (tx *Tx[T]) record(kind OpKind, key string, metadata T, directed bool, edges []edge[T]) {
+func (tx *Tx[T]) record(kind OpKind, key string, metadata T, directed bool, edges []Edge[T]) {
 	if tx.journal == nil {
 		return
 	}
 	var specs []EdgeSpec
 	for _, e := range edges {
-		specs = append(specs, EdgeSpec{Key: e.target.key(), Weight: e.weight})
+		specs = append(specs, EdgeSpec{Key: e.Target.Key(), Weight: e.Weight})
 	}
 	tx.ops = append(tx.ops, Op[T]{Kind: kind, Key: key, Metadata: metadata, Directed: directed, Relations: specs})
 }
@@ -352,7 +346,7 @@ func (tx *Tx[T]) apply(op Op[T]) error {
 func (tx *Tx[T]) relationMaps(specs []EdgeSpec) ([]map[string]any, error) {
 	relations := make([]map[string]any, 0, len(specs))
 	for _, spec := range specs {
-		node, _ := tx.graph.findNodeByKey(spec.Key)
+		node := tx.graph.lookup(spec.Key)
 		if node == nil {
 			return nil, nodeNotFoundError(spec.Key)
 		}
@@ -361,52 +355,20 @@ func (tx *Tx[T]) relationMaps(specs []EdgeSpec) ([]map[string]any, error) {
 	return relations, nil
 }
 
-// edgeTargets returns the targets of edges.
-func edgeTargets[T any](edges []edge[T]) []*GraphNode[T] {
-	targets := make([]*GraphNode[T], len(edges))
-	for i, e := range edges {
-		targets[i] = e.target
-	}
-	return targets
-}
-
-// nodesReferencing returns every registered node, other than n, that holds a
-// relation to n's key.
-//
-// Concurrency: acquires the registry lock; the caller must hold neither it
-// nor any node lock.
-func nodesReferencing[T any](n *GraphNode[T]) []*GraphNode[T] {
-	key := n.key()
-
-	nodeRegistry.Lock()
-	defer nodeRegistry.Unlock()
-
-	var referencing []*GraphNode[T]
-	for _, other := range registeredNodes[T]() {
-		if other == n {
-			continue
-		}
-		_, _, relations := other.state()
-		for _, rel := range relations {
-			if target, _ := rel.snapshot(); target != nil && target.Key == key {
-				referencing = append(referencing, other)
-				break
-			}
-		}
-	}
-	return referencing
-}
-
 // --- Undo log ---
 
-// undoLog records, the first time each is touched by a transaction, the state
-// of graph nodes, registry keys and the graph's node list, so a rollback can
-// restore them exactly.
+// undoLog records what a transaction changed so a rollback can restore it
+// exactly:
+//   - the state of every node it touched, captured before the first change;
+//   - an undo step for every structural change to the graph (node added or
+//     removed), replayed in reverse order.
+//
+// Invariant: every node whose relations a transaction changes, or that is the
+// target of such a relation, is recorded, so restoring the recorded nodes
+// also restores every inbound count they affect.
 type undoLog[T any] struct {
-	nodes      map[*GraphNode[T]]nodeSnapshot[T]
-	keys       map[string]keySnapshot
-	graphNodes []*GraphNode[T]
-	savedGraph bool
+	nodes   map[*GraphNode[T]]nodeSnapshot[T]
+	actions []func()
 }
 
 // nodeSnapshot is the full state of a node, including the identity and
@@ -418,47 +380,21 @@ type nodeSnapshot[T any] struct {
 	relations []relationSnapshot[T]
 }
 
+// relationSnapshot is a relation value and the edge it held.
 type relationSnapshot[T any] struct {
-	rel    *Relation[T]
-	target *GraphNode[T]
-	weight float64
-}
-
-// keySnapshot is the registry entry of a key: its owner, if registered.
-type keySnapshot struct {
-	owner      any
-	registered bool
+	rel *relation[T]
+	Edge[T]
 }
 
 func newUndoLog[T any]() undoLog[T] {
 	return undoLog[T]{
 		nodes: make(map[*GraphNode[T]]nodeSnapshot[T]),
-		keys:  make(map[string]keySnapshot),
 	}
 }
 
-// saveGraphNodes records g.Nodes unless already recorded.
-//
-// Preconditions:
-//   - The caller holds g.mu for writing.
-func (u *undoLog[T]) saveGraphNodes(g *Graph[T]) {
-	if !u.savedGraph {
-		u.graphNodes = slices.Clone(g.Nodes)
-		u.savedGraph = true
-	}
-}
-
-// saveKey records the registry entry of key unless already recorded.
-//
-// Concurrency: acquires the registry lock.
-func (u *undoLog[T]) saveKey(key string) {
-	if _, saved := u.keys[key]; saved {
-		return
-	}
-	nodeRegistry.Lock()
-	defer nodeRegistry.Unlock()
-	owner, registered := registryBucket[T](false)[key]
-	u.keys[key] = keySnapshot{owner: owner, registered: registered}
+// push records a structural undo step.
+func (u *undoLog[T]) push(undo func()) {
+	u.actions = append(u.actions, undo)
 }
 
 // saveNodes records the state of each non-nil node unless already recorded.
@@ -475,31 +411,29 @@ func (u *undoLog[T]) saveNodes(nodes ...*GraphNode[T]) {
 	}
 }
 
-// restore puts every recorded node, registry key and the graph's node list
-// back to its recorded state.
+// saveCreated records a node created by the transaction as having no
+// relations, so a rollback detaches it from its targets before it is
+// discarded.
+func (u *undoLog[T]) saveCreated(n *GraphNode[T]) {
+	snapshot := n.capture()
+	snapshot.relations = nil
+	u.nodes[n] = snapshot
+}
+
+// restore puts every recorded node and structural change back to its
+// recorded state.
 //
 // Preconditions:
-//   - The caller holds g.mu for writing and no registry or node lock.
-func (u *undoLog[T]) restore(g *Graph[T]) {
-	nodeRegistry.Lock()
-	defer nodeRegistry.Unlock()
-
+//   - The caller holds the graph's write lock and no node lock.
+func (u *undoLog[T]) restore() {
 	unlock := lockNodes(slices.Collect(maps.Keys(u.nodes))...)
 	for n, snapshot := range u.nodes {
 		snapshot.restoreInto(n)
 	}
 	unlock()
 
-	for key, snapshot := range u.keys {
-		if snapshot.registered {
-			registryBucket[T](true)[key] = snapshot.owner
-		} else {
-			unregisterKey[T](key)
-		}
-	}
-
-	if u.savedGraph {
-		g.Nodes = u.graphNodes
+	for _, undo := range slices.Backward(u.actions) {
+		undo()
 	}
 }
 
@@ -508,33 +442,44 @@ func (n *GraphNode[T]) capture() nodeSnapshot[T] {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
-	relations := make([]relationSnapshot[T], len(n.Relations))
-	for i, rel := range n.Relations {
+	relations := make([]relationSnapshot[T], len(n.relations))
+	for i, rel := range n.relations {
 		target, weight := rel.snapshot()
-		relations[i] = relationSnapshot[T]{rel: rel, target: target, weight: weight}
+		relations[i] = relationSnapshot[T]{rel: rel, Edge: Edge[T]{Target: target, Weight: weight}}
 	}
-	return nodeSnapshot[T]{key: n.Key, metadata: n.metadata, directed: n.Directed, relations: relations}
+	return nodeSnapshot[T]{key: n.key, metadata: n.metadata, directed: n.directed, relations: relations}
 }
 
-// restoreInto overwrites n with the snapshot, reusing the original Relation
-// values so existing references to them stay valid.
+// restoreInto overwrites n with the snapshot, reusing the original relation
+// values so existing references to them stay valid, and moves the inbound
+// counts of n's current targets to the restored ones.
 //
 // Preconditions:
-//   - The caller holds n's write lock.
+//   - The caller holds the write locks of n and of every target of n's
+//     current and recorded relations.
 func (s nodeSnapshot[T]) restoreInto(n *GraphNode[T]) {
-	n.Key = s.key
-	n.metadata = s.metadata
-	n.Directed = s.directed
+	for _, rel := range n.relations {
+		if target, _ := rel.snapshot(); target != nil {
+			target.dropInbound(n)
+		}
+	}
 
-	relations := make([]*Relation[T], len(s.relations))
+	n.key = s.key
+	n.metadata = s.metadata
+	n.directed = s.directed
+
+	relations := make([]*relation[T], len(s.relations))
 	for i, r := range s.relations {
 		if r.rel != nil {
 			r.rel.mu.Lock()
-			r.rel.Node = r.target
-			r.rel.Weight = r.weight
+			r.rel.node = r.Target
+			r.rel.weight = r.Weight
 			r.rel.mu.Unlock()
+		}
+		if r.Target != nil {
+			r.Target.addInbound(n)
 		}
 		relations[i] = r.rel
 	}
-	n.Relations = relations
+	n.relations = relations
 }

@@ -2,20 +2,25 @@
 // vertices hold weighted relations that may be directed or undirected.
 //
 // Specification:
-//   - Node keys are unique per metadata type T across every graph in the
-//     process. A package-level registry enforces this.
+//   - Node keys are unique within a graph. Graphs are independent: the same
+//     key may exist in any number of graphs, and a relation never crosses
+//     from one graph to another.
 //   - A relation between two undirected nodes is symmetric: creating, updating
 //     or removing it affects both endpoints. When either endpoint is directed,
 //     the relation exists only on the source node.
 //   - Relation weights are finite float64 values (costs, distances,
 //     similarities or probabilities); [DEFAULT_WEIGHT] is the zero weight.
-//   - Locks are always acquired in the order Graph -> node registry ->
-//     GraphNode -> Relation, and GraphNode locks are taken in address order,
-//     so concurrent operations cannot deadlock.
+//   - Nodes are read-only to callers: their state is read through accessor
+//     methods, and changed only through [Graph] and [Tx] operations.
+//   - Looking up, adding, updating or removing a node costs time proportional
+//     to its number of relations, not to the size of the graph.
+//   - Locks are always acquired in the order Graph -> GraphNode -> relation,
+//     and GraphNode locks are taken in address order, so concurrent
+//     operations cannot deadlock.
 //
 // Transactions (see [Tx]) give graph mutations ACID guarantees:
 //   - Atomicity: a transaction's operations are all kept on commit or all
-//     undone on rollback, including relation mirrors and registry keys.
+//     undone on rollback, including relation mirrors.
 //   - Consistency: every operation validates its input before mutating, so a
 //     failed operation leaves the graph untouched.
 //   - Isolation: a transaction holds the graph's write lock until it ends, so
@@ -25,14 +30,14 @@
 //     graph from it. Without a journal, commits are durable in memory only.
 //
 // [Graph.Add], [Graph.Update] and [Graph.Remove] each run as a single-operation
-// transaction. The low-level [NewNode] and [GraphNode.Update], and direct
-// writes to exported fields, bypass transactions and their guarantees.
+// transaction.
 package graph
 
 import (
 	"cmp"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"reflect"
 	"slices"
@@ -47,18 +52,6 @@ const DEFAULT_WEIGHT = 0
 // [errors.Is].
 var ErrIntegrity = errors.New("graph integrity violation")
 
-// NodeRegistry tracks every live [GraphNode], grouped by metadata type and
-// indexed by key, to enforce key uniqueness across graphs.
-//
-// Concurrency: the embedded mutex guards nodes; it must be acquired after any
-// Graph lock and before any GraphNode lock.
-type NodeRegistry struct {
-	sync.Mutex
-	nodes map[reflect.Type]map[string]any
-}
-
-var nodeRegistry = NodeRegistry{nodes: make(map[reflect.Type]map[string]any)}
-
 // --- Errors ---
 
 // NotFoundError reports that a requested node does not exist.
@@ -71,10 +64,10 @@ type NotFoundError struct {
 // Postconditions:
 //   - A nil receiver or empty Message yields "Graph node not found".
 func (n *NotFoundError) Error() string {
-	if n == nil || n.Message == "" {
+	if n == nil {
 		return "Graph node not found"
 	}
-	return n.Message
+	return cmp.Or(n.Message, "Graph node not found")
 }
 
 // IntegrityError reports that an operation would violate a structural
@@ -89,10 +82,10 @@ type IntegrityError struct {
 // Postconditions:
 //   - A nil receiver or empty Message yields the [ErrIntegrity] message.
 func (e *IntegrityError) Error() string {
-	if e == nil || e.Message == "" {
+	if e == nil {
 		return ErrIntegrity.Error()
 	}
-	return e.Message
+	return cmp.Or(e.Message, ErrIntegrity.Error())
 }
 
 // Is reports whether target is [ErrIntegrity], so that
@@ -107,56 +100,44 @@ func nodeNotFoundError(key string) error {
 	return &NotFoundError{Message: "graph node not found: " + key}
 }
 
-// --- Relation ---
+// --- Relations and edges ---
 
-// Relation is a weighted edge pointing to a target [GraphNode].
+// relation is a weighted edge stored on its source node.
 //
-// Concurrency: Node and Weight are guarded by an internal lock; read them via
-// the graph's operations rather than directly while the graph is shared.
-type Relation[T any] struct {
+// Concurrency: node and weight are guarded by mu.
+type relation[T any] struct {
 	mu     sync.RWMutex
-	Node   *GraphNode[T]
-	Weight float64
+	node   *GraphNode[T]
+	weight float64
 }
 
 // snapshot returns the target and weight of r read under its lock.
 //
 // Postconditions:
 //   - A nil receiver yields (nil, 0).
-func (r *Relation[T]) snapshot() (*GraphNode[T], float64) {
+func (r *relation[T]) snapshot() (*GraphNode[T], float64) {
 	if r == nil {
 		return nil, 0
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.Node, r.Weight
+	return r.node, r.weight
 }
 
 // setWeight replaces the weight of r under its lock.
-func (r *Relation[T]) setWeight(weight float64) {
+func (r *relation[T]) setWeight(weight float64) {
 	r.mu.Lock()
-	r.Weight = weight
+	r.weight = weight
 	r.mu.Unlock()
 }
 
-// toMap returns r in the map form accepted by [Graph.Add] and [Graph.Update].
-//
-// Postconditions:
-//   - A nil receiver yields nil.
-//   - Otherwise the map holds "Node" (*GraphNode[T]) and "Weight" (float64).
-func (r *Relation[T]) toMap() map[string]any {
-	if r == nil {
-		return nil
-	}
-	node, weight := r.snapshot()
-	return map[string]any{"Node": node, "Weight": weight}
-}
-
-// edge is an immutable copy of a relation's target and weight. Edges are taken
-// before any node lock is held, so no Relation lock is held while nodes mutate.
-type edge[T any] struct {
-	target *GraphNode[T]
-	weight float64
+// Edge is an immutable copy of one outgoing relation of a node: its target
+// and weight. Callers read edges through [GraphNode.Relations]; internally,
+// edges carry validated relations into node operations, taken before any node
+// lock is held so no relation lock is held while nodes mutate.
+type Edge[T any] struct {
+	Target *GraphNode[T]
+	Weight float64
 }
 
 // collectEdges snapshots relations into edges.
@@ -164,14 +145,24 @@ type edge[T any] struct {
 // Postconditions:
 //   - Nil relations and relations without a target are skipped.
 //   - Order is preserved.
-func collectEdges[T any](relations []*Relation[T]) []edge[T] {
-	edges := make([]edge[T], 0, len(relations))
+func collectEdges[T any](relations []*relation[T]) []Edge[T] {
+	edges := make([]Edge[T], 0, len(relations))
 	for _, rel := range relations {
 		if target, weight := rel.snapshot(); target != nil {
-			edges = append(edges, edge[T]{target: target, weight: weight})
+			edges = append(edges, Edge[T]{Target: target, Weight: weight})
 		}
 	}
 	return edges
+}
+
+// edgeTargets returns the targets of edges, in order. Duplicates are kept:
+// every consumer (lockNodes, removeRelation, the undo log) de-duplicates.
+func edgeTargets[T any](edges []Edge[T]) []*GraphNode[T] {
+	targets := make([]*GraphNode[T], len(edges))
+	for i, e := range edges {
+		targets[i] = e.Target
+	}
+	return targets
 }
 
 // --- Types ---
@@ -180,14 +171,62 @@ func collectEdges[T any](relations []*Relation[T]) []edge[T] {
 // outgoing relations; an undirected node mirrors its relations onto other
 // undirected nodes.
 //
-// Concurrency: all fields are guarded by an internal lock; mutate a node only
-// through [Graph] or [GraphNode] methods.
+// Callers read a node through its methods; it changes only through [Graph]
+// and [Tx] operations.
+//
+// Concurrency: all methods are safe for concurrent use. Lock-protected fields
+// are guarded by mu, except slot, which is guarded by the owning Graph's lock.
 type GraphNode[T any] struct {
-	Directed  bool
-	Key       string
-	metadata  T
-	Relations []*Relation[T]
 	mu        sync.RWMutex
+	key       string
+	directed  bool
+	metadata  T
+	relations []*relation[T]
+	// inbound counts, per source node, the relations that point to this node,
+	// so removing it never scans the graph for incoming relations.
+	inbound map[*GraphNode[T]]int
+	slot    int
+}
+
+// readNode returns read(n) under n's read lock; a nil node yields the zero
+// value of V.
+func readNode[T, V any](n *GraphNode[T], read func(*GraphNode[T]) V) V {
+	if n == nil {
+		var zero V
+		return zero
+	}
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return read(n)
+}
+
+// Key returns the key of n; a nil node yields "".
+func (n *GraphNode[T]) Key() string {
+	return readNode(n, func(n *GraphNode[T]) string { return n.key })
+}
+
+// Directed reports whether n is directed; a nil node yields false.
+func (n *GraphNode[T]) Directed() bool {
+	return readNode(n, func(n *GraphNode[T]) bool { return n.directed })
+}
+
+// Metadata returns the metadata of n; a nil node yields the zero value.
+//
+// Postconditions:
+//   - The result is a copy of the stored value. If T holds references (a
+//     pointer, map or slice), the referenced data is shared and must not be
+//     mutated.
+func (n *GraphNode[T]) Metadata() T {
+	return readNode(n, func(n *GraphNode[T]) T { return n.metadata })
+}
+
+// Relations returns a snapshot of the outgoing relations of n, in insertion
+// order; a nil node yields nil.
+//
+// Postconditions:
+//   - The result is a fresh slice; later changes to n do not affect it.
+func (n *GraphNode[T]) Relations() []Edge[T] {
+	return readNode(n, func(n *GraphNode[T]) []Edge[T] { return collectEdges(n.relations) })
 }
 
 // Graph is a thread-safe collection of [GraphNode] vertices.
@@ -197,7 +236,17 @@ type GraphNode[T any] struct {
 type Graph[T any] struct {
 	mu      sync.RWMutex
 	journal Journal[T]
-	Nodes   []*GraphNode[T]
+	// nodes keeps insertion order; a nil entry marks a removed node until the
+	// list is compacted at commit.
+	nodes []*GraphNode[T]
+	// index maps each key to its live node, for O(1) lookup and key
+	// uniqueness within the graph.
+	index map[string]*GraphNode[T]
+	// holes counts the nil entries of nodes: slots left by removed nodes,
+	// which keep removal O(1) by not shifting later nodes. compactIfSparse
+	// closes them at commit once they make up half of nodes, so
+	// len(nodes) == len(index) + holes at all times.
+	holes int
 }
 
 // Option configures a [Graph] created by [New].
@@ -214,11 +263,58 @@ func WithJournal[T any](journal Journal[T]) Option[T] {
 // Postconditions:
 //   - The result is non-nil and has no nodes.
 func New[T any](opts ...Option[T]) *Graph[T] {
-	g := &Graph[T]{}
+	g := &Graph[T]{index: make(map[string]*GraphNode[T])}
 	for _, opt := range opts {
 		opt(g)
 	}
 	return g
+}
+
+// Len returns the number of committed nodes of g; a nil graph yields 0.
+//
+// Concurrency: blocks while a transaction is open.
+func (g *Graph[T]) Len() int {
+	if g == nil {
+		return 0
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return len(g.index)
+}
+
+// Nodes returns the committed nodes of g in insertion order; a nil graph
+// yields nil.
+//
+// Postconditions:
+//   - The result is a fresh slice; later changes to g do not affect it.
+//
+// Concurrency: blocks while a transaction is open.
+func (g *Graph[T]) Nodes() []*GraphNode[T] {
+	if g == nil {
+		return nil
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.liveNodes()
+}
+
+// Close discards the in-memory nodes of g. Nothing is journaled: the journal
+// still holds every committed node and can be replayed into a new graph. g is
+// empty afterwards and may be reused. A nil graph is a no-op.
+//
+// Concurrency: waits for an open transaction on g to end.
+func (g *Graph[T]) Close() error {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	clear(g.nodes)
+	g.nodes = g.nodes[:0]
+	clear(g.index)
+	g.holes = 0
+	return nil
 }
 
 // --- Node set helpers ---
@@ -264,300 +360,203 @@ func lockNodes[T any](nodes ...*GraphNode[T]) func() {
 	}
 }
 
-// relationTargets returns the distinct non-nil targets of relations.
-func relationTargets[T any](relations []*Relation[T]) []*GraphNode[T] {
-	targets := make([]*GraphNode[T], 0, len(relations))
-	for _, rel := range relations {
-		target, _ := rel.snapshot()
-		targets = append(targets, target)
-	}
-	return uniqueNodes(targets)
-}
-
 // filterRelations compacts relations in place, dropping every relation whose
 // target fails keepTarget.
 //
 // Postconditions:
 //   - Relations without a target are always kept.
 //   - The vacated tail of the backing array is cleared for garbage collection.
-//   - The boolean reports whether any relation was dropped.
-func filterRelations[T any](relations []*Relation[T], keepTarget func(*GraphNode[T]) bool) ([]*Relation[T], bool) {
-	kept := relations[:0]
-	removed := false
+//   - The dropped relations are returned in order.
+func filterRelations[T any](relations []*relation[T], keepTarget func(*GraphNode[T]) bool) (kept, dropped []*relation[T]) {
+	kept = relations[:0]
 	for _, rel := range relations {
 		if target, _ := rel.snapshot(); target != nil && !keepTarget(target) {
-			removed = true
+			dropped = append(dropped, rel)
 			continue
 		}
 		kept = append(kept, rel)
 	}
 	clear(relations[len(kept):])
-	return kept, removed
+	return kept, dropped
 }
 
-// removeRelationsTo drops from *relations every relation whose target key is
-// in keys and reports whether any was dropped.
+// removeRelationsTo drops every relation of owner that points to a node in
+// targets, and reports whether any was dropped.
 //
 // Preconditions:
-//   - The caller holds the write lock of the node owning relations.
-func removeRelationsTo[T any](relations *[]*Relation[T], keys map[string]bool) bool {
-	kept, removed := filterRelations(*relations, func(target *GraphNode[T]) bool {
-		return !keys[target.Key]
-	})
-	*relations = kept
-	return removed
-}
-
-// upsertRelation sets the weight of the relation in *relations whose target
-// has dst's key, or appends a new relation to dst when none exists.
-//
-// Preconditions:
-//   - The caller holds the write locks of the node owning relations and of dst.
+//   - The caller holds the write locks of owner and of every node in targets.
 //
 // Postconditions:
-//   - Exactly one relation in *relations targets dst's key, with the given
-//     weight; it is returned.
-func upsertRelation[T any](relations *[]*Relation[T], dst *GraphNode[T], weight float64) *Relation[T] {
-	for _, existing := range *relations {
-		if target, _ := existing.snapshot(); target != nil && target.Key == dst.Key {
+//   - The inbound counts of the dropped relations' targets are updated.
+func removeRelationsTo[T any](owner *GraphNode[T], targets map[*GraphNode[T]]bool) bool {
+	kept, dropped := filterRelations(owner.relations, func(target *GraphNode[T]) bool {
+		return !targets[target]
+	})
+	owner.relations = kept
+	for _, rel := range dropped {
+		target, _ := rel.snapshot()
+		target.dropInbound(owner)
+	}
+	return len(dropped) > 0
+}
+
+// upsertRelation sets the weight of the relation from owner to dst, appending
+// a new relation when none exists.
+//
+// Preconditions:
+//   - The caller holds the write locks of owner and dst.
+//
+// Postconditions:
+//   - Exactly one relation of owner targets dst, with the given weight; it is
+//     returned. A new relation is counted in dst's inbound relations.
+func upsertRelation[T any](owner, dst *GraphNode[T], weight float64) *relation[T] {
+	for _, existing := range owner.relations {
+		if target, _ := existing.snapshot(); target == dst {
 			existing.setWeight(weight)
 			return existing
 		}
 	}
-	rel := &Relation[T]{Node: dst, Weight: weight}
-	*relations = append(*relations, rel)
+	rel := &relation[T]{node: dst, weight: weight}
+	owner.relations = append(owner.relations, rel)
+	dst.addInbound(owner)
 	return rel
 }
 
-// --- Registry helpers ---
-//
-// Preconditions shared by every registry helper: the caller holds
-// nodeRegistry's lock.
-
-// registryBucket returns the key index for metadata type T.
-//
-// Postconditions:
-//   - When the bucket does not exist, it is created if create is true and nil
-//     is returned otherwise.
-func registryBucket[T any](create bool) map[string]any {
-	typeOfT := reflect.TypeFor[T]()
-	bucket := nodeRegistry.nodes[typeOfT]
-	if bucket == nil && create {
-		bucket = make(map[string]any)
-		nodeRegistry.nodes[typeOfT] = bucket
-	}
-	return bucket
-}
-
-// unregisterKey deletes key from T's bucket, whoever owns it.
-//
-// Postconditions:
-//   - An emptied bucket is deleted; a missing bucket or key is a no-op.
-func unregisterKey[T any](key string) {
-	typeOfT := reflect.TypeFor[T]()
-	if bucket := nodeRegistry.nodes[typeOfT]; bucket != nil {
-		delete(bucket, key)
-		if len(bucket) == 0 {
-			delete(nodeRegistry.nodes, typeOfT)
-		}
-	}
-}
-
-// ensureKeyAvailable checks that key is free for owner.
-//
-// Errors:
-//   - [*IntegrityError] if key is registered to a node other than owner.
-func ensureKeyAvailable[T any](key string, owner *GraphNode[T]) error {
-	if current, taken := registryBucket[T](false)[key]; taken && current != owner {
-		return duplicateKeyError(key)
-	}
-	return nil
-}
-
-// registerNode records n as the owner of key.
-func registerNode[T any](key string, n *GraphNode[T]) {
-	registryBucket[T](true)[key] = n
-}
-
-// releaseKey unregisters key only if it is owned by owner, so a node never
-// releases a key that belongs to another node.
-func releaseKey[T any](key string, owner *GraphNode[T]) {
-	if current, ok := registryBucket[T](false)[key]; ok && current == owner {
-		unregisterKey[T](key)
-	}
-}
-
-// registeredNodes returns every node registered for metadata type T.
-func registeredNodes[T any]() []*GraphNode[T] {
-	bucket := registryBucket[T](false)
-	nodes := make([]*GraphNode[T], 0, len(bucket))
-	for _, value := range bucket {
-		if node, ok := value.(*GraphNode[T]); ok && node != nil {
-			nodes = append(nodes, node)
-		}
-	}
-	return nodes
-}
-
-// --- GraphNode operations ---
-
-// NewNode creates a node and registers its key.
+// addInbound counts one more relation from source to n.
 //
 // Preconditions:
-//   - key is not registered for metadata type T.
-//
-// Postconditions:
-//   - The node holds key, metadata and directed, plus one relation per distinct
-//     target in relations; a repeated target keeps its last weight.
-//   - Relations between two undirected nodes are mirrored onto the target.
-//   - Nil relations and relations without a target are ignored.
-//
-// Errors:
-//   - [*IntegrityError] if key is already registered; nothing is changed.
-//
-// Concurrency: safe for concurrent use.
-func NewNode[T any](key string, metadata T, directed bool, relations ...*Relation[T]) (*GraphNode[T], error) {
-	return newNode(key, metadata, directed, collectEdges(relations))
+//   - The caller holds n's write lock.
+func (n *GraphNode[T]) addInbound(source *GraphNode[T]) {
+	if n.inbound == nil {
+		n.inbound = make(map[*GraphNode[T]]int)
+	}
+	n.inbound[source]++
 }
 
-// newNode implements [NewNode] for pre-validated edges.
-func newNode[T any](key string, metadata T, directed bool, edges []edge[T]) (*GraphNode[T], error) {
-	node := &GraphNode[T]{Key: key, metadata: metadata, Directed: directed}
-
-	nodeRegistry.Lock()
-	defer nodeRegistry.Unlock()
-
-	if err := ensureKeyAvailable(key, node); err != nil {
-		return nil, err
+// dropInbound counts one relation less from source to n.
+//
+// Preconditions:
+//   - The caller holds n's write lock.
+func (n *GraphNode[T]) dropInbound(source *GraphNode[T]) {
+	if n.inbound[source] <= 1 {
+		delete(n.inbound, source)
+		return
 	}
+	n.inbound[source]--
+}
+
+// --- Node operations (internal: callers go through Graph and Tx) ---
+
+// newNode creates a node with relations to the edge targets. Key uniqueness
+// is the graph's concern (see [Tx.Add]).
+//
+// Postconditions:
+//   - The node holds one relation per distinct target; a repeated target
+//     keeps its last weight. Relations between two undirected nodes are
+//     mirrored onto the target.
+//
+// Concurrency: acquires the targets' locks.
+func newNode[T any](key string, metadata T, directed bool, edges []Edge[T]) *GraphNode[T] {
+	node := &GraphNode[T]{key: key, metadata: metadata, directed: directed}
 	node.addEdges(edges)
-	registerNode(key, node)
-	return node, nil
+	return node
 }
 
-// Update replaces the key, metadata and direction of n and, when relations are
-// given, its outgoing relations.
-//
-// Preconditions:
-//   - n is non-nil.
-//   - key is free or already owned by n.
+// update replaces the metadata and direction of n and, when replaceRelations
+// is true, its outgoing relations; edges are then added under the new
+// direction.
 //
 // Postconditions:
-//   - With no relations, existing relations are kept unchanged.
-//   - With relations, every existing relation of n (and its undirected mirror)
-//     is removed first, then the new relations are added under the new
-//     direction. Passing only empty relations clears n.
-//   - When key changes, the old key is released and may be reused.
+//   - With replaceRelations, every existing relation of n (and its undirected
+//     mirror) is removed before edges are added.
 //
 // Errors:
-//   - [*IntegrityError] if n is nil or key belongs to another node; n is left
-//     unchanged.
+//   - [*IntegrityError] if n is nil.
 //
-// Concurrency: safe for concurrent use.
-func (n *GraphNode[T]) Update(key string, metadata T, directed bool, relations ...*Relation[T]) (*GraphNode[T], error) {
+// Concurrency: acquires the locks of n, its relation targets and edge targets;
+// the caller must hold none of them.
+func (n *GraphNode[T]) update(metadata T, directed bool, edges []Edge[T], replaceRelations bool) (*GraphNode[T], error) {
 	if n == nil {
 		return nil, &IntegrityError{Message: "cannot update a nil graph node"}
 	}
-	return n.update(key, metadata, directed, collectEdges(relations), len(relations) > 0)
-}
 
-// update implements [GraphNode.Update]. When replaceRelations is false, edges
-// are added on top of the existing relations.
-//
-// Preconditions:
-//   - n is non-nil and the caller holds neither the registry nor any node lock.
-func (n *GraphNode[T]) update(key string, metadata T, directed bool, edges []edge[T], replaceRelations bool) (*GraphNode[T], error) {
-	nodeRegistry.Lock()
-	defer nodeRegistry.Unlock()
-
-	if err := ensureKeyAvailable(key, n); err != nil {
-		return nil, err
-	}
-
-	oldKey, _, oldRelations := n.state()
 	if replaceRelations {
-		n.removeRelation(relationTargets(oldRelations)...)
+		n.removeRelation(n.targets()...)
 	}
 
 	n.mu.Lock()
-	n.Key = key
 	n.metadata = metadata
-	n.Directed = directed
+	n.directed = directed
 	n.mu.Unlock()
 
 	n.addEdges(edges)
-
-	if oldKey != key {
-		releaseKey(oldKey, n)
-	}
-	registerNode(key, n)
 	return n, nil
 }
 
-// destroy unregisters n and severs every relation from or to it.
+// destroy severs every relation from or to n.
 //
 // Postconditions:
-//   - n has no relations to its former targets, and undirected targets lose
-//     their mirror relation to n.
-//   - No node registered for T keeps a relation to n.
-//   - n's key is released if n owns it.
+//   - n has no relations, and undirected targets lose their mirror relation.
+//   - No node keeps a relation to n.
 //   - A nil receiver is a no-op.
+//   - The cost is proportional to the relations of n, in both directions.
 //
-// Concurrency: acquires the registry lock; the caller must hold neither it nor
-// any node lock.
+// Concurrency: acquires node locks; the caller must hold none.
 func (n *GraphNode[T]) destroy() {
 	if n == nil {
 		return
 	}
+	n.removeRelation(n.targets()...)
+	for _, source := range n.referrers() {
+		source.removeRelation(n)
+	}
+}
 
-	nodeRegistry.Lock()
-	defer nodeRegistry.Unlock()
+// state returns a consistent snapshot of the key and metadata of n.
+func (n *GraphNode[T]) state() (string, T) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.key, n.metadata
+}
 
-	key, _, outgoing := n.state()
-	n.removeRelation(relationTargets(outgoing)...)
-	for _, other := range registeredNodes[T]() {
-		if other != n {
-			other.removeRelation(n)
+// targets returns the targets of n's outgoing relations, read under its lock.
+func (n *GraphNode[T]) targets() []*GraphNode[T] {
+	return readNode(n, func(n *GraphNode[T]) []*GraphNode[T] {
+		return edgeTargets(collectEdges(n.relations))
+	})
+}
+
+// referrers returns the nodes, other than n, holding a relation to n.
+func (n *GraphNode[T]) referrers() []*GraphNode[T] {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	sources := make([]*GraphNode[T], 0, len(n.inbound))
+	for source := range n.inbound {
+		if source != n {
+			sources = append(sources, source)
 		}
 	}
-	releaseKey(key, n)
-}
-
-// state returns a consistent snapshot of the key, metadata and relations of n.
-//
-// Postconditions:
-//   - The returned relations slice is a copy and may be used without locks.
-func (n *GraphNode[T]) state() (string, T, []*Relation[T]) {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	return n.Key, n.metadata, slices.Clone(n.Relations)
-}
-
-// key returns the key of n read under its lock.
-func (n *GraphNode[T]) key() string {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
-	return n.Key
+	return sources
 }
 
 // addEdges adds a relation from n to every edge target.
-func (n *GraphNode[T]) addEdges(edges []edge[T]) {
+func (n *GraphNode[T]) addEdges(edges []Edge[T]) {
 	for _, e := range edges {
-		n.addRelation(e.target, e.weight)
+		n.addRelation(e.Target, e.Weight)
 	}
 }
 
 // addRelation creates or reweights the relation from n to target.
 //
 // Postconditions:
-//   - n holds exactly one relation to target's key, with the given weight; it
-//     is returned.
+//   - n holds exactly one relation to target, with the given weight; it is
+//     returned.
 //   - When n and target are both undirected, target holds the mirror relation
 //     with the same weight.
 //   - A nil receiver or target yields nil and changes nothing.
 //
 // Concurrency: write-locks n and target; the caller must hold neither.
-func (n *GraphNode[T]) addRelation(target *GraphNode[T], weight float64) *Relation[T] {
+func (n *GraphNode[T]) addRelation(target *GraphNode[T], weight float64) *relation[T] {
 	if n == nil || target == nil {
 		return nil
 	}
@@ -565,9 +564,9 @@ func (n *GraphNode[T]) addRelation(target *GraphNode[T], weight float64) *Relati
 	unlock := lockNodes(n, target)
 	defer unlock()
 
-	rel := upsertRelation(&n.Relations, target, weight)
-	if !n.Directed && !target.Directed {
-		upsertRelation(&target.Relations, n, weight)
+	rel := upsertRelation(n, target, weight)
+	if !n.directed && !target.directed {
+		upsertRelation(target, n, weight)
 	}
 	return rel
 }
@@ -575,7 +574,7 @@ func (n *GraphNode[T]) addRelation(target *GraphNode[T], weight float64) *Relati
 // removeRelation removes the relations from n to each of targets.
 //
 // Postconditions:
-//   - n holds no relation to any target key.
+//   - n holds no relation to any target.
 //   - When n is undirected, every undirected target loses its relation to n;
 //     directed targets keep theirs.
 //   - The boolean reports whether any relation was removed. A nil receiver or
@@ -586,59 +585,115 @@ func (n *GraphNode[T]) removeRelation(targets ...*GraphNode[T]) bool {
 	if n == nil {
 		return false
 	}
-	unique := uniqueNodes(targets)
-	if len(unique) == 0 {
+	targetSet := make(map[*GraphNode[T]]bool, len(targets))
+	for _, target := range targets {
+		if target != nil {
+			targetSet[target] = true
+		}
+	}
+	if len(targetSet) == 0 {
 		return false
 	}
 
-	unlock := lockNodes(append(unique, n)...)
+	unlock := lockNodes(slices.Concat(targets, []*GraphNode[T]{n})...)
 	defer unlock()
 
-	targetKeys := make(map[string]bool, len(unique))
-	for _, target := range unique {
-		targetKeys[target.Key] = true
-	}
-
-	removed := removeRelationsTo(&n.Relations, targetKeys)
-	if n.Directed {
+	removed := removeRelationsTo(n, targetSet)
+	if n.directed {
 		return removed
 	}
 
-	receiverKey := map[string]bool{n.Key: true}
-	for _, target := range unique {
-		if !target.Directed && removeRelationsTo(&target.Relations, receiverKey) {
+	receiver := map[*GraphNode[T]]bool{n: true}
+	for target := range targetSet {
+		if !target.directed && removeRelationsTo(target, receiver) {
 			removed = true
 		}
 	}
 	return removed
 }
 
-// --- Graph helpers ---
+// --- Graph structure ---
 //
-// Preconditions shared by the helpers below: the caller holds g.mu.
+// Preconditions shared by the helpers below: the caller holds g.mu, for
+// writing when the helper changes g.
 
-// members returns the set of non-nil nodes of g.
-func (g *Graph[T]) members() map[*GraphNode[T]]bool {
-	set := make(map[*GraphNode[T]]bool, len(g.Nodes))
-	for _, node := range g.Nodes {
-		if node != nil {
-			set[node] = true
-		}
-	}
-	return set
+// lookup returns the node of g with key, or nil.
+func (g *Graph[T]) lookup(key string) *GraphNode[T] {
+	return g.index[key]
 }
 
-// findNodeByKey returns the node of g with key and its index in g.Nodes.
-//
-// Postconditions:
-//   - Yields (nil, -1) when no node has key.
-func (g *Graph[T]) findNodeByKey(key string) (*GraphNode[T], int) {
-	for i, node := range g.Nodes {
-		if node != nil && node.key() == key {
-			return node, i
+// isMember reports whether n is a node of g.
+func (g *Graph[T]) isMember(n *GraphNode[T]) bool {
+	return n != nil && g.index[n.Key()] == n
+}
+
+// all yields the nodes of g in insertion order, skipping removed slots.
+func (g *Graph[T]) all() iter.Seq[*GraphNode[T]] {
+	return func(yield func(*GraphNode[T]) bool) {
+		for _, n := range g.nodes {
+			if n != nil && !yield(n) {
+				return
+			}
 		}
 	}
-	return nil, -1
+}
+
+// liveNodes returns the nodes of g in insertion order, skipping removed slots.
+func (g *Graph[T]) liveNodes() []*GraphNode[T] {
+	return slices.AppendSeq(make([]*GraphNode[T], 0, len(g.index)), g.all())
+}
+
+// appendNode adds n to g and returns a function that undoes it.
+//
+// Postconditions:
+//   - The undo function is valid only while every later structural change
+//     has been undone first.
+func (g *Graph[T]) appendNode(n *GraphNode[T]) (undo func()) {
+	key := n.Key()
+	n.slot = len(g.nodes)
+	g.nodes = append(g.nodes, n)
+	g.index[key] = n
+	return func() {
+		g.nodes[n.slot] = nil
+		g.nodes = g.nodes[:n.slot]
+		delete(g.index, key)
+	}
+}
+
+// unlinkNode removes n from g in O(1), leaving a hole in the node list, and
+// returns a function that undoes it.
+//
+// Postconditions:
+//   - The undo function is valid only while every later structural change
+//     has been undone first.
+func (g *Graph[T]) unlinkNode(n *GraphNode[T]) (undo func()) {
+	key := n.Key()
+	g.nodes[n.slot] = nil
+	g.holes++
+	delete(g.index, key)
+	return func() {
+		g.nodes[n.slot] = n
+		g.holes--
+		g.index[key] = n
+	}
+}
+
+// compactIfSparse closes the holes left by removed nodes once they make up at
+// least half of the node list, so removals cost amortized O(1).
+func (g *Graph[T]) compactIfSparse() {
+	if g.holes == 0 || 2*g.holes < len(g.nodes) {
+		return
+	}
+	kept := g.nodes[:0]
+	for _, n := range g.nodes {
+		if n != nil {
+			n.slot = len(kept)
+			kept = append(kept, n)
+		}
+	}
+	clear(g.nodes[len(kept):])
+	g.nodes = kept
+	g.holes = 0
 }
 
 // parseRelationMaps validates relation maps of the form
@@ -647,11 +702,10 @@ func (g *Graph[T]) findNodeByKey(key string) (*GraphNode[T], int) {
 // Errors:
 //   - [*IntegrityError] if any map is nil, its Node is not a non-nil node of g,
 //     or its Weight is invalid (see parseWeight).
-func (g *Graph[T]) parseRelationMaps(relations []map[string]any) ([]edge[T], error) {
-	members := g.members()
-	edges := make([]edge[T], 0, len(relations))
+func (g *Graph[T]) parseRelationMaps(relations []map[string]any) ([]Edge[T], error) {
+	edges := make([]Edge[T], 0, len(relations))
 	for _, relMap := range relations {
-		e, err := parseRelationMap(relMap, members)
+		e, err := g.parseRelationMap(relMap)
 		if err != nil {
 			return nil, err
 		}
@@ -660,29 +714,33 @@ func (g *Graph[T]) parseRelationMaps(relations []map[string]any) ([]edge[T], err
 	return edges, nil
 }
 
-// parseRelationMap validates one relation map against members.
-func parseRelationMap[T any](relMap map[string]any, members map[*GraphNode[T]]bool) (edge[T], error) {
+// parseRelationMap validates one relation map.
+func (g *Graph[T]) parseRelationMap(relMap map[string]any) (Edge[T], error) {
 	if relMap == nil {
-		return edge[T]{}, &IntegrityError{Message: "relation map cannot be nil"}
+		return Edge[T]{}, &IntegrityError{Message: "relation map cannot be nil"}
 	}
 
 	target, ok := relMap["Node"].(*GraphNode[T])
 	if !ok || target == nil {
-		return edge[T]{}, &IntegrityError{Message: "relation Node must be a non-nil graph node"}
+		return Edge[T]{}, &IntegrityError{Message: "relation Node must be a non-nil graph node"}
 	}
-	if !members[target] {
-		return edge[T]{}, &IntegrityError{Message: "relation target does not belong to graph"}
+	if !g.isMember(target) {
+		return Edge[T]{}, &IntegrityError{Message: "relation target does not belong to graph"}
 	}
 
 	weight, err := parseWeight(relMap["Weight"])
 	if err != nil {
-		return edge[T]{}, err
+		return Edge[T]{}, err
 	}
-	return edge[T]{target: target, weight: weight}, nil
+	return Edge[T]{Target: target, Weight: weight}, nil
 }
 
 // maxExactInt is 2^53, the largest integer magnitude a float64 holds exactly.
 const maxExactInt = 1 << 53
+
+func errWeightTooLarge() error {
+	return &IntegrityError{Message: "relation Weight is too large to be represented exactly"}
+}
 
 // parseWeight converts a relation weight of any Go numeric type to float64.
 //
@@ -696,15 +754,17 @@ func parseWeight(value any) (float64, error) {
 	case reflect.Float32, reflect.Float64:
 		weight = rv.Float()
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		if v := rv.Int(); v < -maxExactInt || v > maxExactInt {
-			return 0, &IntegrityError{Message: "relation Weight is too large to be represented exactly"}
+		v := rv.Int()
+		if v < -maxExactInt || v > maxExactInt {
+			return 0, errWeightTooLarge()
 		}
-		weight = float64(rv.Int())
+		weight = float64(v)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		if rv.Uint() > maxExactInt {
-			return 0, &IntegrityError{Message: "relation Weight is too large to be represented exactly"}
+		v := rv.Uint()
+		if v > maxExactInt {
+			return 0, errWeightTooLarge()
 		}
-		weight = float64(rv.Uint())
+		weight = float64(v)
 	default:
 		return 0, &IntegrityError{Message: "relation Weight must be a number"}
 	}
@@ -720,13 +780,13 @@ func parseWeight(value any) (float64, error) {
 //
 // Preconditions:
 //   - g is non-nil.
-//   - key is not used by g nor registered for metadata type T.
+//   - key is not used by g.
 //   - Every relation map is {"Node": node of g, "Weight": number} with a
 //     finite weight (see parseWeight).
 //
 // Postconditions:
-//   - The node is appended to g.Nodes with the given relations; relations
-//     between two undirected nodes are mirrored onto the target.
+//   - The node is appended to g with the given relations; relations between
+//     two undirected nodes are mirrored onto the target.
 //   - With a journal, the operation is durable when Add returns.
 //
 // Errors:
@@ -743,15 +803,9 @@ func (g *Graph[T]) Add(key string, metadata T, directed bool, relations ...map[s
 		return nil, &IntegrityError{Message: "cannot add a node to a nil graph"}
 	}
 
-	var node *GraphNode[T]
-	err := g.Transaction(func(tx *Tx[T]) (err error) {
-		node, err = tx.Add(key, metadata, directed, relations...)
-		return err
+	return g.nodeTransaction(func(tx *Tx[T]) (*GraphNode[T], error) {
+		return tx.Add(key, metadata, directed, relations...)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return node, nil
 }
 
 // Update replaces the metadata, direction and outgoing relations of the node
@@ -781,9 +835,21 @@ func (g *Graph[T]) Update(key string, metadata T, directed bool, relations ...ma
 		return nil, &IntegrityError{Message: "cannot update a node in a nil graph"}
 	}
 
+	return g.nodeTransaction(func(tx *Tx[T]) (*GraphNode[T], error) {
+		return tx.Update(key, metadata, directed, relations...)
+	})
+}
+
+// nodeTransaction runs op as a single-operation transaction and returns the
+// node it produced.
+//
+// Postconditions:
+//   - On error the result is nil, even if op returned a node before the
+//     commit failed and rolled it back.
+func (g *Graph[T]) nodeTransaction(op func(tx *Tx[T]) (*GraphNode[T], error)) (*GraphNode[T], error) {
 	var node *GraphNode[T]
 	err := g.Transaction(func(tx *Tx[T]) (err error) {
-		node, err = tx.Update(key, metadata, directed, relations...)
+		node, err = op(tx)
 		return err
 	})
 	if err != nil {
@@ -796,9 +862,8 @@ func (g *Graph[T]) Update(key string, metadata T, directed bool, relations ...ma
 // single-operation transaction.
 //
 // Postconditions:
-//   - The node is removed from g.Nodes.
-//   - The node has no relations, and no registered node keeps a relation to
-//     it (see destroy).
+//   - The node is removed from g.
+//   - The node has no relations, and no node keeps a relation to it.
 //   - The key is released and may be reused.
 //   - With a journal, the operation is durable when Remove returns.
 //
@@ -818,7 +883,7 @@ func (g *Graph[T]) Remove(key string) error {
 	})
 }
 
-// FindByKey returns the committed node of g with key.
+// FindByKey returns the committed node of g with key, in O(1).
 //
 // Errors:
 //   - [*NotFoundError] if g is nil or holds no node with key.
@@ -826,14 +891,27 @@ func (g *Graph[T]) Remove(key string) error {
 // Concurrency: safe for concurrent use; blocks while a transaction is open.
 // Must not be called from inside a transaction on g; use [Tx.FindByKey] there.
 func (g *Graph[T]) FindByKey(key string) (*GraphNode[T], error) {
-	return firstMatch(g.bfsFind(matchKey[T](key)), key)
+	if g == nil {
+		return nil, nodeNotFoundError(key)
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.findLocked(key)
+}
+
+// findLocked implements FindByKey for a caller holding g.mu.
+func (g *Graph[T]) findLocked(key string) (*GraphNode[T], error) {
+	if node := g.lookup(key); node != nil {
+		return node, nil
+	}
+	return nil, nodeNotFoundError(key)
 }
 
 // FindByMetaData returns every committed node of g whose metadata, formatted
 // with [fmt.Sprint], contains query, ignoring case.
 //
 // Postconditions:
-//   - Matches follow g.Nodes order; an empty query matches every node.
+//   - Matches follow insertion order; an empty query matches every node.
 //
 // Errors:
 //   - [*NotFoundError] if g is nil or no node matches.
@@ -842,66 +920,39 @@ func (g *Graph[T]) FindByKey(key string) (*GraphNode[T], error) {
 // Must not be called from inside a transaction on g; use [Tx.FindByMetaData]
 // there.
 func (g *Graph[T]) FindByMetaData(query string) ([]*GraphNode[T], error) {
-	return allMatches(g.bfsFind(matchMetadata[T](query)), query)
+	return allMatches(g.scan(matchMetadata[T](query)), query)
 }
 
 // --- Search helpers ---
 
-// bfsFind runs bfsFindLocked under g's read lock.
+// scan runs scanLocked under g's read lock.
 //
 // Postconditions:
 //   - A nil graph or predicate yields nil.
-func (g *Graph[T]) bfsFind(predicate func(key string, metadata T) bool) []*GraphNode[T] {
+func (g *Graph[T]) scan(predicate func(key string, metadata T) bool) []*GraphNode[T] {
 	if g == nil || predicate == nil {
 		return nil
 	}
 
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	return g.bfsFindLocked(predicate)
+	return g.scanLocked(predicate)
 }
 
-// bfsFindLocked traverses g breadth-first in O(V + E) and returns the nodes
-// whose key and metadata satisfy predicate.
+// scanLocked returns, in insertion order, the nodes of g whose key and
+// metadata satisfy predicate. It visits each node once, in O(V).
 //
 // Preconditions:
 //   - The caller holds g.mu (read or write) and predicate is non-nil.
-//
-// Postconditions:
-//   - Each node of g is visited once; relations to nodes outside g are not
-//     followed.
-//   - Matches are returned in visit order, which starts with g.Nodes order.
-func (g *Graph[T]) bfsFindLocked(predicate func(key string, metadata T) bool) []*GraphNode[T] {
-	members := g.members()
-	visited := make(map[*GraphNode[T]]bool, len(members))
-	queue := make([]*GraphNode[T], 0, len(members))
-	enqueue := func(node *GraphNode[T]) {
-		if members[node] && !visited[node] {
-			visited[node] = true
-			queue = append(queue, node)
-		}
-	}
-
-	for _, node := range g.Nodes {
-		enqueue(node)
-	}
-
+func (g *Graph[T]) scanLocked(predicate func(key string, metadata T) bool) []*GraphNode[T] {
 	var matches []*GraphNode[T]
-	for head := 0; head < len(queue); head++ {
-		key, metadata, relations := queue[head].state()
+	for node := range g.all() {
+		key, metadata := node.state()
 		if predicate(key, metadata) {
-			matches = append(matches, queue[head])
-		}
-		for _, target := range relationTargets(relations) {
-			enqueue(target)
+			matches = append(matches, node)
 		}
 	}
 	return matches
-}
-
-// matchKey returns a predicate selecting the node with key.
-func matchKey[T any](key string) func(string, T) bool {
-	return func(nodeKey string, _ T) bool { return nodeKey == key }
 }
 
 // matchMetadata returns a predicate selecting nodes whose formatted metadata
@@ -911,17 +962,6 @@ func matchMetadata[T any](query string) func(string, T) bool {
 	return func(_ string, metadata T) bool {
 		return strings.Contains(strings.ToLower(fmt.Sprint(metadata)), needle)
 	}
-}
-
-// firstMatch returns the first of matches.
-//
-// Errors:
-//   - [*NotFoundError] naming key if matches is empty.
-func firstMatch[T any](matches []*GraphNode[T], key string) (*GraphNode[T], error) {
-	if len(matches) == 0 {
-		return nil, nodeNotFoundError(key)
-	}
-	return matches[0], nil
 }
 
 // allMatches returns matches unchanged.

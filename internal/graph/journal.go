@@ -188,8 +188,8 @@ func (j *FileJournal[T]) Close() error {
 // each record as one transaction.
 //
 // Preconditions:
-//   - g is non-nil, and its nodes and the registry hold none of the keys the
-//     journal adds (typically g is empty in a fresh process).
+//   - g is non-nil and holds none of the keys the journal adds (typically g
+//     is empty).
 //
 // Postconditions:
 //   - Replayed operations are not appended to g's journal again.
