@@ -1,0 +1,523 @@
+// CharmeGo client protocol, version 1.
+//
+// Contract rules shared by every RPC:
+//   - Every call except AuthService.Login carries the metadata header
+//     "authorization: Bearer <token>", where the token comes from Login.
+//     A missing, unknown or expired token fails with UNAUTHENTICATED; a
+//     call the user is not granted fails with PERMISSION_DENIED.
+//   - Requests are validated strictly before anything runs: a missing
+//     required field, an UNSPECIFIED enum where a value is required, an
+//     out-of-range number or a malformed name fails with INVALID_ARGUMENT
+//     and changes nothing.
+//   - Database, store and user names have 1-63 characters from
+//     [a-z0-9_-] and start with a lowercase letter.
+//   - Errors map to status codes: missing object NOT_FOUND, duplicate
+//     ALREADY_EXISTS, invalid input INVALID_ARGUMENT, operation the store's
+//     engine does not support FAILED_PRECONDITION, failed batch check
+//     ABORTED, server shutting down UNAVAILABLE.
+//
+// Statement classes, one service each:
+//   - DefinitionService (DDL): databases and stores.
+//   - DataService (DML): writes to the records of a store.
+//   - QueryService (DQL): reads, searches and graph analytics.
+//   - ControlService (DCL): users and grants.
+syntax = "proto3";
+
+package charmego.v1;
+
+option go_package = "github.com/fredcamps/charmego/internal/server/gen/charmego/v1;charmegov1";
+
+// ---------------------------------------------------------------------------
+// Authentication
+// ---------------------------------------------------------------------------
+
+// AuthService opens and closes sessions.
+service AuthService {
+  // Login checks a user's password and returns a session token.
+  // Errors: UNAUTHENTICATED for a wrong user or password.
+  rpc Login(LoginRequest) returns (LoginResponse);
+  // Logout ends the session of the calling token.
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+}
+
+message LoginRequest {
+  string username = 1; // required
+  string password = 2; // required
+}
+
+message LoginResponse {
+  string token = 1;
+  // Unix time, in seconds, when the token expires.
+  int64 expires_at = 2;
+}
+
+message LogoutRequest {}
+message LogoutResponse {}
+
+// ---------------------------------------------------------------------------
+// Shared types
+// ---------------------------------------------------------------------------
+
+// Engine stores and indexes the records of a store.
+enum Engine {
+  // In CreateStore: the server's default_engine setting.
+  ENGINE_UNSPECIFIED = 0;
+  // Transactional graph.
+  ENGINE_GRAPH = 1;
+  // Transactional graph plus analytics (QueryService graph RPCs).
+  ENGINE_GRAPH_OLAP = 2;
+  // In-memory vector index; not durable.
+  ENGINE_HNSW = 3;
+  // Durable vector database.
+  ENGINE_DISKANN = 4;
+}
+
+// Metric is the distance function of a vector store.
+enum Metric {
+  // In CreateStore: the server's vector_metric setting.
+  METRIC_UNSPECIFIED = 0;
+  METRIC_L2 = 1;
+  METRIC_COSINE = 2;
+  METRIC_INNER_PRODUCT = 3;
+}
+
+// StoreRef names a store within a database.
+message StoreRef {
+  string database = 1; // required
+  string store = 2;    // required
+}
+
+// Edge is a weighted relation from a graph record to another record.
+message Edge {
+  string to = 1;     // required: ID of the target record
+  double weight = 2; // finite
+}
+
+// Record is one record of a store. Vector stores take id, vector and
+// metadata; graph stores take id, metadata, directed and edges. A field the
+// engine cannot store fails with FAILED_PRECONDITION.
+message Record {
+  // Required. Graph stores: any text. Vector stores: a base-10 uint64.
+  string id = 1;
+  // Vector stores: exactly the store's dimension, finite values.
+  repeated float vector = 2;
+  // Checked against the store's schema, if it has one.
+  map<string, string> metadata = 3;
+  // Graph stores: whether relations are one-way.
+  bool directed = 4;
+  // Graph stores: outgoing relations; targets must exist.
+  repeated Edge edges = 5;
+}
+
+// ---------------------------------------------------------------------------
+// Schemas
+// ---------------------------------------------------------------------------
+
+enum FieldType {
+  FIELD_TYPE_UNSPECIFIED = 0; // invalid
+  FIELD_TYPE_STRING = 1;
+  FIELD_TYPE_INT = 2;
+  FIELD_TYPE_FLOAT = 3;
+  FIELD_TYPE_BOOL = 4;
+  FIELD_TYPE_TIME = 5; // RFC 3339
+  FIELD_TYPE_ENUM = 6;
+}
+
+message Field {
+  FieldType type = 1; // required
+  bool required = 2;
+  // FIELD_TYPE_ENUM only: the allowed values (required, distinct).
+  repeated string values = 3;
+}
+
+// EdgeRule constrains graph records; unset fields impose nothing.
+message EdgeRule {
+  optional double min_weight = 1;
+  optional double max_weight = 2;
+  // Forces every record to be directed (true) or undirected (false).
+  optional bool directed = 3;
+}
+
+// Schema constrains the metadata (and, for graph stores, the edges) of every
+// record written to a store.
+message Schema {
+  map<string, Field> fields = 1;
+  // Accept metadata keys not listed in fields.
+  bool allow_unknown = 2;
+  EdgeRule edges = 3;
+}
+
+// ---------------------------------------------------------------------------
+// DDL
+// ---------------------------------------------------------------------------
+
+// DefinitionService creates, drops and lists databases and stores.
+// Database RPCs need the superuser; store RPCs need ADMIN on the database,
+// and listing needs any grant on it.
+service DefinitionService {
+  rpc CreateDatabase(CreateDatabaseRequest) returns (CreateDatabaseResponse);
+  // The default database cannot be dropped (FAILED_PRECONDITION).
+  rpc DropDatabase(DropDatabaseRequest) returns (DropDatabaseResponse);
+  // Lists the databases the caller has any grant on.
+  rpc ListDatabases(ListDatabasesRequest) returns (ListDatabasesResponse);
+  rpc CreateStore(CreateStoreRequest) returns (CreateStoreResponse);
+  rpc DropStore(DropStoreRequest) returns (DropStoreResponse);
+  rpc ListStores(ListStoresRequest) returns (ListStoresResponse);
+  rpc DescribeStore(DescribeStoreRequest) returns (DescribeStoreResponse);
+}
+
+message CreateDatabaseRequest {
+  string name = 1; // required
+}
+message CreateDatabaseResponse {}
+
+message DropDatabaseRequest {
+  string name = 1; // required
+}
+message DropDatabaseResponse {}
+
+message ListDatabasesRequest {}
+message ListDatabasesResponse {
+  repeated string names = 1; // sorted
+}
+
+message CreateStoreRequest {
+  StoreRef store = 1; // required
+  Engine engine = 2;
+  // Vector engines only; 0 means the server's vector_dimension setting.
+  uint32 vector_dimension = 3;
+  // Vector engines only.
+  Metric vector_metric = 4;
+  // Optional; fixed for the store's lifetime.
+  Schema schema = 5;
+}
+message CreateStoreResponse {
+  StoreInfo store = 1;
+}
+
+message DropStoreRequest {
+  StoreRef store = 1; // required
+}
+message DropStoreResponse {}
+
+message ListStoresRequest {
+  string database = 1; // required
+}
+message ListStoresResponse {
+  repeated StoreInfo stores = 1; // sorted by name
+}
+
+message DescribeStoreRequest {
+  StoreRef store = 1; // required
+}
+message DescribeStoreResponse {
+  StoreInfo store = 1;
+  uint64 record_count = 2;
+}
+
+message StoreInfo {
+  string name = 1;
+  Engine engine = 2;
+  uint32 vector_dimension = 3; // 0 for graph stores
+  Metric vector_metric = 4;    // UNSPECIFIED for graph stores
+  Schema schema = 5;           // unset if none
+}
+
+// ---------------------------------------------------------------------------
+// DML
+// ---------------------------------------------------------------------------
+
+// DataService writes records. Every RPC needs WRITE on the database and is
+// atomic: on error the store is unchanged.
+service DataService {
+  // ALREADY_EXISTS if the ID is taken.
+  rpc Insert(InsertRequest) returns (InsertResponse);
+  // Inserts or replaces.
+  rpc Upsert(UpsertRequest) returns (UpsertResponse);
+  // NOT_FOUND if the record is missing.
+  rpc Update(UpdateRequest) returns (UpdateResponse);
+  // NOT_FOUND if the record is missing.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  // Runs 1-1000 operations atomically: all are applied or none. Each
+  // operation sees the effects of the ones before it. A check that does not
+  // hold fails the batch with ABORTED, which gives compare-and-set: read a
+  // record, then send [check(id, its metadata), update]; on ABORTED, read
+  // again and retry. Other errors are those of the single RPCs; their
+  // message names the failing operation's index.
+  rpc Batch(BatchRequest) returns (BatchResponse);
+}
+
+message InsertRequest {
+  StoreRef store = 1; // required
+  Record record = 2;  // required
+}
+message InsertResponse {}
+
+message UpsertRequest {
+  StoreRef store = 1; // required
+  Record record = 2;  // required
+}
+message UpsertResponse {}
+
+message UpdateRequest {
+  StoreRef store = 1; // required
+  Record record = 2;  // required
+}
+message UpdateResponse {}
+
+message DeleteRequest {
+  StoreRef store = 1; // required
+  string id = 2;      // required
+}
+message DeleteResponse {}
+
+message BatchRequest {
+  StoreRef store = 1;                 // required
+  repeated Operation operations = 2; // required, 1-1000
+}
+message BatchResponse {}
+
+// Operation is one step of a batch; exactly one field is set.
+message Operation {
+  oneof op {
+    Record insert = 1;
+    Record upsert = 2;
+    Record update = 3;
+    // ID of the record to delete.
+    string delete = 4;
+    Check check = 5;
+  }
+}
+
+// Check is a precondition: it writes nothing and fails the batch with
+// ABORTED unless it holds.
+message Check {
+  string id = 1; // required
+  // Whether the record must exist (true) or must not exist (false).
+  bool exists = 2;
+  // Also require, for an existing record, that its metadata equals metadata
+  // exactly (as Get returns it, after schema normalization).
+  bool match_metadata = 3;
+  map<string, string> metadata = 4;
+}
+
+// ---------------------------------------------------------------------------
+// DQL
+// ---------------------------------------------------------------------------
+
+// QueryService reads records. Every RPC needs READ on the database. Graph
+// analytics need an ENGINE_GRAPH_OLAP store and run on a snapshot of it.
+service QueryService {
+  // NOT_FOUND if the record is missing.
+  rpc Get(GetRequest) returns (GetResponse);
+  // Vector stores: nearest neighbors of vector. Graph stores: records whose
+  // metadata contains text.
+  rpc Search(SearchRequest) returns (SearchResponse);
+  rpc Count(CountRequest) returns (CountResponse);
+
+  // Least total weight path; NOT_FOUND if unreachable or a node is missing,
+  // FAILED_PRECONDITION on a negative weight.
+  rpc ShortestPath(ShortestPathRequest) returns (ShortestPathResponse);
+  // Hop distance to every node within max_depth.
+  rpc BreadthFirst(BreadthFirstRequest) returns (BreadthFirstResponse);
+  rpc PageRank(PageRankRequest) returns (PageRankResponse);
+  rpc TopByDegree(TopByDegreeRequest) returns (TopByDegreeResponse);
+  rpc ConnectedComponents(ConnectedComponentsRequest) returns (ConnectedComponentsResponse);
+  // Node counts per value of a metadata field.
+  rpc CountBy(CountByRequest) returns (CountByResponse);
+}
+
+message GetRequest {
+  StoreRef store = 1; // required
+  string id = 2;      // required
+}
+message GetResponse {
+  Record record = 1;
+}
+
+message SearchRequest {
+  StoreRef store = 1; // required
+  // Required for vector stores; not allowed for graph stores.
+  repeated float vector = 2;
+  // Graph stores only; empty matches every record.
+  string text = 3;
+  // Maximum hits, 1-10000.
+  uint32 k = 4;
+}
+message SearchResponse {
+  repeated Hit hits = 1; // best first
+}
+
+message Hit {
+  Record record = 1;
+  // Distance to the query vector; 0 for graph stores.
+  float distance = 2;
+}
+
+message CountRequest {
+  StoreRef store = 1; // required
+}
+message CountResponse {
+  uint64 count = 1;
+}
+
+message ShortestPathRequest {
+  StoreRef store = 1; // required
+  string source = 2;  // required
+  string target = 3;  // required
+  // Delta-Stepping bucket width; 0 means the mean positive edge weight.
+  double delta = 4;
+  // Parallel workers; 0 means one per CPU, at most 1024.
+  uint32 workers = 5;
+}
+message ShortestPathResponse {
+  repeated string nodes = 1; // source to target, both included
+  double cost = 2;
+}
+
+message BreadthFirstRequest {
+  StoreRef store = 1; // required
+  string source = 2;  // required
+  // 0 means unlimited.
+  uint32 max_depth = 3;
+}
+message BreadthFirstResponse {
+  map<string, uint32> depths = 1;
+}
+
+message PageRankRequest {
+  StoreRef store = 1; // required
+  // In (0, 1); 0 means 0.85.
+  double damping = 2;
+  // 0 means 100, at most 10000.
+  uint32 max_iterations = 3;
+  // 0 means 1e-6.
+  double tolerance = 4;
+  // Return only the best top scores; 0 means all.
+  uint32 top = 5;
+}
+message PageRankResponse {
+  repeated Score scores = 1; // highest first
+  uint32 iterations = 2;
+  // Whether the change fell below tolerance within max_iterations.
+  bool converged = 3;
+}
+
+enum Direction {
+  DIRECTION_UNSPECIFIED = 0; // invalid
+  DIRECTION_OUT = 1;
+  DIRECTION_IN = 2;
+}
+
+message TopByDegreeRequest {
+  StoreRef store = 1;      // required
+  uint32 k = 2;            // required, 1-10000
+  Direction direction = 3; // required
+}
+message TopByDegreeResponse {
+  repeated Score scores = 1;
+}
+
+message Score {
+  string id = 1;
+  double value = 2;
+}
+
+message ConnectedComponentsRequest {
+  StoreRef store = 1; // required
+}
+message ConnectedComponentsResponse {
+  repeated Component components = 1; // largest first
+}
+
+message Component {
+  repeated string ids = 1;
+}
+
+message CountByRequest {
+  StoreRef store = 1; // required
+  string field = 2;   // required
+}
+message CountByResponse {
+  map<string, uint64> counts = 1;
+}
+
+// ---------------------------------------------------------------------------
+// DCL
+// ---------------------------------------------------------------------------
+
+// Privilege is what a grant allows on a database. Each level includes the
+// ones below it: ADMIN > WRITE > READ.
+enum Privilege {
+  PRIVILEGE_UNSPECIFIED = 0; // invalid
+  // QueryService, ListStores, DescribeStore.
+  PRIVILEGE_READ = 1;
+  // Plus DataService.
+  PRIVILEGE_WRITE = 2;
+  // Plus CreateStore and DropStore.
+  PRIVILEGE_ADMIN = 3;
+}
+
+// ControlService manages users and grants. Every RPC needs the superuser,
+// except ChangePassword on the caller's own account.
+service ControlService {
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
+  // Ends the user's sessions. The last superuser cannot be dropped
+  // (FAILED_PRECONDITION).
+  rpc DropUser(DropUserRequest) returns (DropUserResponse);
+  // Ends the user's other sessions.
+  rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse);
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  // Sets the user's privilege on a database, replacing any earlier one.
+  rpc Grant(GrantRequest) returns (GrantResponse);
+  // NOT_FOUND if the user has no grant on the database.
+  rpc Revoke(RevokeRequest) returns (RevokeResponse);
+}
+
+message CreateUserRequest {
+  string username = 1; // required
+  string password = 2; // required, 8-1024 bytes
+  // Superusers may do everything, including DCL and database DDL.
+  bool superuser = 3;
+}
+message CreateUserResponse {}
+
+message DropUserRequest {
+  string username = 1; // required
+}
+message DropUserResponse {}
+
+message ChangePasswordRequest {
+  string username = 1;     // required
+  string new_password = 2; // required, 8-1024 bytes
+}
+message ChangePasswordResponse {}
+
+message ListUsersRequest {}
+message ListUsersResponse {
+  repeated User users = 1; // sorted by username
+}
+
+message User {
+  string username = 1;
+  bool superuser = 2;
+  repeated Grant grants = 3; // sorted by database
+}
+
+message Grant {
+  // A database name, or "*" for every database, present and future.
+  string database = 1;
+  Privilege privilege = 2;
+}
+
+message GrantRequest {
+  string username = 1; // required
+  Grant grant = 2;     // required; privilege must be set
+}
+message GrantResponse {}
+
+message RevokeRequest {
+  string username = 1; // required
+  string database = 2; // required; a database name or "*"
+}
+message RevokeResponse {}
